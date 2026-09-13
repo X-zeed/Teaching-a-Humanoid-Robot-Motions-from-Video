@@ -17,6 +17,14 @@ Input: `data/gvhmr/MOVE2/hmr4d_results.pt` (328 frames @ 30 fps, `smpl_params_gl
 5. `scripts/batch_gmr_pkl_to_csv.py` -> `.csv` in the layout BeyondMimic expects.
 **Done when:** a G1 csv exists and the MuJoCo playback looks like the source video.
 
+**Result (2026-09-13):** done.
+- `data/retargeted/MOVE2/unitree_g1_MOVE2.pkl` - 327 frames, 29 dof, all finite,
+  joint range +/-1.73 rad, root height ~0.83 m.
+- `data/retargeted/MOVE2/csv/unitree_g1_MOVE2.csv` - 327 x 36 = root_pos(3) + root_rot(4) + dof_pos(29).
+- `data/retargeted/MOVE2/retarget_check_MOVE2.mp4` - MuJoCo playback for visual check.
+- Retarget ran at ~65 FPS headless; `--record_video` drops to ~1.5 FPS (offscreen GL), so record only when needed.
+- IK config used: `general_motion_retargeting/ik_configs/smplx_to_g1.json`. No patches to GMR were needed.
+
 ### M2 - Replay in Isaac Sim
 1. Fork + clone `HybridRobotics/whole_body_tracking` into `third_party/whole_body_tracking`.
 2. It targets Isaac Lab 2.1 / Isaac Sim 4.5 / Linux; we run 2.2.1 / 5.0 / Windows -> expect patches.
