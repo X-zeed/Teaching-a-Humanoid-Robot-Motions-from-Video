@@ -22,7 +22,7 @@ Monocular video -> whole-body motion on a **Unitree G1 (29 dof)**.
 | # | Stage | Status |
 |---|---|---|
 | M1 | GMR retarget `MOVE2` -> check in MuJoCo -> csv | done |
-| M2 | `csv_to_npz` + replay in Isaac Sim | next |
+| M2 | `csv_to_npz` + replay in Isaac Sim | npz done, registry pending |
 | M3 | Train `Tracking-Flat-G1-v0` (~2048 envs, headless) | todo |
 | M4 | sim2sim in MuJoCo | todo |
 | M5 | Deploy on real G1 | todo |

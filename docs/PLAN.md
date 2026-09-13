@@ -33,6 +33,25 @@ Input: `data/gvhmr/MOVE2/hmr4d_results.pt` (328 frames @ 30 fps, `smpl_params_gl
 4. Replay the npz in Isaac Sim and compare against the csv.
 **Done when:** the G1 in Isaac Sim plays the motion kinematically without drift or joint-limit blowups.
 
+**Progress (2026-09-13):**
+- The package imports cleanly on Isaac Lab 2.2.1 / Isaac Sim 5.0 / Windows and registers
+  `Tracking-Flat-G1-v0` - no porting patches were needed for import.
+- `unitree_description.tar.gz` extracted into `source/whole_body_tracking/whole_body_tracking/assets/`.
+  It ships URDF/MJCF only; `G1_CYLINDER_CFG` uses `UrdfFileCfg`, so Isaac Sim converts at runtime and no
+  USD is required.
+- Installed into Isaac Sim's python with torch pinned; only `onnx_ir` and `onnxscript` were added.
+- `data/npz/MOVE2/MOVE2.npz` produced: 544 frames @ 50 fps (= 327 @ 30 fps), 29 joints, 30 bodies,
+  all finite, unit quaternions, root height 0.80-0.92 m.
+- **Verified numerically against the source csv:** root_pos matches to 6.3e-07; joint_pos is an exact
+  1:1 permutation of the csv columns with a 1.1e-05 residual (float32). Isaac Lab orders joints
+  breadth-first, the csv uses Unitree motor order - not a bug. Peak |joint_vel| 14.2 rad/s,
+  |body_lin_vel| 4.4 m/s.
+- Still open: create the W&B "Motions" registry and upload (needs Bill's wandb login), and a visual
+  GUI replay.
+
+Pre-existing, unrelated: `isaaclab_tasks` fails to import one Franka stack task because
+typing_extensions 4.16.0 breaks `torch._dynamo` on torch 2.7.0. It does not affect this pipeline.
+
 ### M3 - Train
 `Tracking-Flat-G1-v0`, ~2048 envs, headless, expect hours on the RTX 3080 laptop.
 **Done when:** tracking reward plateaus and `play.py` shows the motion tracked in sim.
@@ -58,7 +77,14 @@ start from a slow/scaled motion.
 | 2026-09-13 | CPU-only torch in the `gmr` conda env | Default wheel drags ~4 GB of CUDA deps; at the measured 180 kB/s that is 6+ h. GMR is CPU-only work (SMPL-X forward + MuJoCo/mink IK); the GPU is used in M3, in a separate env on Windows. |
 
 ## Patch log (our changes to third_party forks)
-_(nothing yet - add one row per patch: repo, file, what, why)_
+All on branch `isaaclab-2.2.1-windows` of `X-zeed/whole_body_tracking`.
+
+| Repo | File | What | Why |
+|---|---|---|---|
+| whole_body_tracking | `scripts/csv_to_npz.py` | Added `--output_file` (default: system temp dir) and `--no_wandb`; return once written instead of looping forever | Output path was hard-coded to `/tmp/motion.npz`, which does not exist on Windows, and the registry upload was unconditional, so no npz could be produced without W&B |
+| whole_body_tracking | `scripts/replay_npz.py` | `--registry_name` made optional, added `--motion_file` | Could not check an npz locally before a registry existed |
+
+GMR needed **no patches** - the stock `smplx_to_g1.json` IK config works as-is.
 
 ## Risks / open questions
 - SMPL-X body model download requires a registered account (manual step for Bill).
