@@ -45,6 +45,9 @@ start from a slow/scaled motion.
 | 2026-09-13 | GVHMR and GMR run in WSL, RL runs on Windows | Both are Ubuntu-only; Isaac Sim is the Windows install. |
 | 2026-09-13 | `third_party/` = submodules on our own forks | We must patch BeyondMimic for Isaac Lab 2.2.1; upstream pins would fight us. |
 | 2026-09-13 | Start with M1 before M2 | Retarget has no dependency on the Isaac Lab port; unblocks everything downstream. |
+| 2026-09-13 | Fork GMR + whole_body_tracking to `X-zeed`, add as submodules | Patches must live on our own branch. |
+| 2026-09-13 | Reuse GVHMR's `SMPLX_NEUTRAL.npz` for GMR via symlink | GVHMR already ships it; GMR's `smplx.create(..., ext="npz")` wants exactly that filename, so no SMPL-X account or README `ext` edit is needed. |
+| 2026-09-13 | CPU-only torch in the `gmr` conda env | Default wheel drags ~4 GB of CUDA deps; at the measured 180 kB/s that is 6+ h. GMR is CPU-only work (SMPL-X forward + MuJoCo/mink IK); the GPU is used in M3, in a separate env on Windows. |
 
 ## Patch log (our changes to third_party forks)
 _(nothing yet - add one row per patch: repo, file, what, why)_
