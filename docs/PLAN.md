@@ -48,9 +48,15 @@ Input: `data/gvhmr/MOVE2/hmr4d_results.pt` (328 frames @ 30 fps, `smpl_params_gl
   |body_lin_vel| 4.4 m/s.
 - **Visual replay confirmed (2026-09-14):** `replay_npz.py --motion_file ...` in the GUI shows the G1
   reproducing the MOVE2 motion, no drift or joint-limit blowups. M2's kinematic check is done.
-- Still open: create the W&B "Motions" registry and upload the npz (needs Bill's wandb login).
-  Org is `billwachi2550--org`, so the registry path will be
-  `billwachi2550--org/wandb-registry-motions/MOVE2`.
+- **W&B registry done (2026-09-14):** registry `Motions` (type All) created, `MOVE2.npz` uploaded and
+  linked. Verified by downloading it back: `billwachi2550--org/wandb-registry-motions/MOVE2:latest`
+  contains `motion.npz` with joint_pos (544, 29) @ 50 fps.
+  - Account `billwachi2550`, team entity `billwachi2550-`, so `WANDB_ENTITY=billwachi2550-` and the
+    registry path uses the org form `billwachi2550--org` (note the double dash).
+  - The artifact must contain a file literally named `motion.npz` - `replay_npz.py` and `train.py`
+    look that name up inside the downloaded artifact.
+
+**M2 is complete.**
 
 **Gotcha:** only one Isaac Sim instance can run at a time. Launching a second one (e.g. the desktop
 shortcut plus a script) makes the second die immediately with only `There was an error running python.`
@@ -94,6 +100,7 @@ All on branch `isaaclab-2.2.1-windows` of `X-zeed/whole_body_tracking`.
 |---|---|---|---|
 | whole_body_tracking | `scripts/csv_to_npz.py` | Added `--output_file` (default: system temp dir) and `--no_wandb`; return once written instead of looping forever | Output path was hard-coded to `/tmp/motion.npz`, which does not exist on Windows, and the registry upload was unconditional, so no npz could be produced without W&B |
 | whole_body_tracking | `scripts/replay_npz.py` | `--registry_name` made optional, added `--motion_file` | Could not check an npz locally before a registry existed |
+| whole_body_tracking | `scripts/upload_npz.py` | Rewrote as a CLI (`--input_file`, `--output_name`); adds the file into the artifact as `motion.npz` | Path and collection name were hard-coded, and logging under the local basename produced an artifact the replay/train scripts cannot read |
 
 GMR needed **no patches** - the stock `smplx_to_g1.json` IK config works as-is.
 
