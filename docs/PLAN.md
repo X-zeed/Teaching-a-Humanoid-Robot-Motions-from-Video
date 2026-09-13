@@ -46,8 +46,19 @@ Input: `data/gvhmr/MOVE2/hmr4d_results.pt` (328 frames @ 30 fps, `smpl_params_gl
   1:1 permutation of the csv columns with a 1.1e-05 residual (float32). Isaac Lab orders joints
   breadth-first, the csv uses Unitree motor order - not a bug. Peak |joint_vel| 14.2 rad/s,
   |body_lin_vel| 4.4 m/s.
-- Still open: create the W&B "Motions" registry and upload (needs Bill's wandb login), and a visual
-  GUI replay.
+- **Visual replay confirmed (2026-09-14):** `replay_npz.py --motion_file ...` in the GUI shows the G1
+  reproducing the MOVE2 motion, no drift or joint-limit blowups. M2's kinematic check is done.
+- Still open: create the W&B "Motions" registry and upload the npz (needs Bill's wandb login).
+  Org is `billwachi2550--org`, so the registry path will be
+  `billwachi2550--org/wandb-registry-motions/MOVE2`.
+
+**Gotcha:** only one Isaac Sim instance can run at a time. Launching a second one (e.g. the desktop
+shortcut plus a script) makes the second die immediately with only `There was an error running python.`
+in the log - the contention shows up earlier as `DriverShaderCacheManager::init() called with a
+different graphics interface`. Close all `kit.exe` before running a script.
+
+**Gotcha:** scripts must be run as `C:\isaacsim\python.bat <script>`. The desktop shortcut opens a bare
+editor with an empty Stage and runs nothing.
 
 Pre-existing, unrelated: `isaaclab_tasks` fails to import one Franka stack task because
 typing_extensions 4.16.0 breaks `torch._dynamo` on torch 2.7.0. It does not affect this pipeline.
