@@ -1,0 +1,25 @@
+# Large data + run outputs (never commit)
+data/
+experiments/
+*.pt
+*.pkl
+*.npz
+*.usd
+*.mp4
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# Secrets
+.env
+wandb/
