@@ -1,0 +1,6 @@
+[submodule "third_party/GMR"]
+	path = third_party/GMR
+	url = https://github.com/X-zeed/GMR.git
+[submodule "third_party/whole_body_tracking"]
+	path = third_party/whole_body_tracking
+	url = https://github.com/X-zeed/whole_body_tracking.git
