@@ -89,6 +89,24 @@ closely costs it almost nothing. Things to weigh before M5:
 Compare the recorded playback against `data/raw/Move2.mp4` at that moment before deciding. If it is
 the second case, candidates are a contact/feet-airtime penalty or more training - not more reward.
 
+**Two playback gotchas found while reviewing M3 (2026-09-14):**
+
+1. **The playback started mid-motion and repeated a section.** `_adaptive_sampling` draws a random
+   phase on every reset - correct for training, since the policy must learn every part of the motion,
+   but it makes an evaluation replay begin partway through and, after a reset, replay a section it
+   already did. On MOVE2 this showed up as the robot kicking twice (~3 s and ~8 s) while the source
+   video kicks once, which looks exactly like the policy inventing a move. Fixed with
+   `MotionCommandCfg.fixed_start_step` / `play.py --start_frame 0`; unset by default, so training is
+   unchanged. **Always pass `--start_frame 0` when comparing against a source video.**
+
+2. **The reference motion itself leaves the ground.** Measured on `MOVE2.npz`: the lower foot's height
+   swings between 0.054 and 0.144 m and both feet rise together, while the root climbs from 0.80 m to
+   0.91 m and peaks at the kick. So the hop seen during the kick is the policy *tracking* the
+   reference, not the policy cheating - the reference has it. Whether the reference is faithful to the
+   video (a boxer really does bounce, and the pelvis does rise on a kick) or is vertical drift from
+   GVHMR's global translation is still open, and it is an M1 data question, not an RL one. More
+   training will not change it.
+
 ### M4 - sim2sim
 Export the policy, run it in MuJoCo (`motion_tracking_controller`), check it survives a different
 physics engine before touching hardware.

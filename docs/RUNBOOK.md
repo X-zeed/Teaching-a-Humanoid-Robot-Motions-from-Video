@@ -113,6 +113,15 @@ powershell -File C:\Bill\Project\g1-video2motion\pipeline\m3_play.ps1 -Run <run_
 
 Unlike stage 3's replay, this one runs full physics - the robot is balancing itself.
 
+**Pass `--start_frame 0` when comparing against the source video.** By default every episode starts at
+a randomly sampled point in the motion, so the playback begins mid-motion and repeats sections after a
+reset - it looks like the policy is doing extra moves when it is replaying the same one.
+
+To build the side-by-side:
+```bash
+wsl bash /mnt/c/Bill/Project/g1-video2motion/pipeline/compare_playback.sh MOVE2 <policy_video.mp4>
+```
+
 ---
 
 ## When something breaks
