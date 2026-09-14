@@ -121,6 +121,7 @@ Unlike stage 3's replay, this one runs full physics - the robot is balancing its
 | Training stops with no error, log ends mid-line | the machine hard-powered off | the watchdog resumes on its own; if it was not running, restart it |
 | Machine sleeps during a run | nothing is holding a power request | `keep_awake.ps1` must be running - the watchdog starts it |
 | `IndexError` on a path, or `/tmp` not found | upstream assumes Linux | look for a patch on the fork's `isaaclab-2.2.1-windows` branch before writing a new one |
+| `FileNotFoundError: ...\logssl_rl\g1_flat` | `play.py` and `train.py` resolve `logs/` against the **current directory**, so running them from anywhere else (e.g. `C:\Windows\System32`) looks in the wrong place | use the Desktop icons, or `cd /d C:\Bill\Project\g1-video2motion	hird_party\whole_body_tracking` first |
 | Training resumes but reward reads ~0 | the stats buffer restarts empty | wait a few iterations; the weights are intact |
 
 ## Where things live
