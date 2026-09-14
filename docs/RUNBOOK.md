@@ -6,6 +6,21 @@ Background on *why* each choice was made is in [PLAN.md](PLAN.md).
 `<clip>` below is a short name for one motion, e.g. `MOVE2`. Keep it consistent across all stages -
 every script derives its paths from it.
 
+## The short version - three icons on the Desktop
+
+| Icon | What it does |
+|---|---|
+| **G1 - Train Policy** | asks for the motion name and robot count, then trains. Resumes from the newest checkpoint and restarts itself if the machine dies. |
+| **G1 - Stop Training** | stops the watchdog and Isaac Sim. Checkpoints are kept. |
+| **G1 - Play Policy** | opens Isaac Sim and plays the newest trained policy under full physics. |
+
+Stages 1-3 (video to motion file) still need a terminal - they run in WSL and only happen once per
+new clip. Stages 4-5 are the loop you repeat, and those are the icons above.
+
+**There is no way to train from inside the Isaac Sim window.** Isaac Sim has no RL training UI; the
+training script launches Isaac Sim, not the other way round. The icons are the closest thing to a
+GUI, and they run exactly the commands documented below.
+
 ---
 
 ## One-time setup (already done on this machine)
