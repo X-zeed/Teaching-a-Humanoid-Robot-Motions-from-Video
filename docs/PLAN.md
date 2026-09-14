@@ -73,6 +73,22 @@ typing_extensions 4.16.0 breaks `torch._dynamo` on torch 2.7.0. It does not affe
 `Tracking-Flat-G1-v0`, ~2048 envs, headless, expect hours on the RTX 3080 laptop.
 **Done when:** tracking reward plateaus and `play.py` shows the motion tracked in sim.
 
+**M3 result (2026-09-14):** trained to ~7,200 iterations on the MOVE2 motion
+(`logs/rsl_rl/g1_flat/2026-09-14_09-32-05_x-w1/model_7200.pt`).
+Mean reward 29.0, mean episode length 494.6 / 500 (99%).
+
+Visual check in `play.py`: the G1 reproduces the motion under full physics.
+**Observed artifact: a small hop during the kick.** Reward and episode length cannot see this - the
+policy is scored on tracking error, and a brief airborne moment that still tracks the reference
+closely costs it almost nothing. Things to weigh before M5:
+- It may be faithful: if the source motion shifts weight sharply, a real person's foot does leave the
+  ground, and the retarget may have preserved that.
+- It may be the policy cheating: hopping is a cheap way to hit an anchor position the legs cannot
+  reach by shifting weight, and it is exactly the kind of behaviour that does not survive contact
+  with real hardware.
+Compare the recorded playback against `data/raw/Move2.mp4` at that moment before deciding. If it is
+the second case, candidates are a contact/feet-airtime penalty or more training - not more reward.
+
 ### M4 - sim2sim
 Export the policy, run it in MuJoCo (`motion_tracking_controller`), check it survives a different
 physics engine before touching hardware.
