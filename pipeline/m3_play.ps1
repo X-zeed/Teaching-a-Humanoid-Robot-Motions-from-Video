@@ -8,13 +8,21 @@
 param(
     [string]$Run        = "",
     [string]$Checkpoint = "",
+    [string]$Clip       = "MOVE2",
     [int]$NumEnvs       = 2
 )
 
 $ErrorActionPreference = "Stop"
 
-$repo    = Join-Path (Split-Path -Parent $PSScriptRoot) "third_party\whole_body_tracking"
+$root    = Split-Path -Parent $PSScriptRoot
+$repo    = Join-Path $root "third_party\whole_body_tracking"
+$motion  = Join-Path $root "data\npz\$Clip\$Clip.npz"
 $logRoot = Join-Path $repo "logs\rsl_rl\g1_flat"
+
+if (-not (Test-Path $motion)) {
+    Write-Host "No motion file at $motion - run the M2 stage for '$Clip' first." -ForegroundColor Red
+    exit 1
+}
 
 if (Get-Process kit -ErrorAction SilentlyContinue) {
     Write-Host "Isaac Sim (kit.exe) is already running - close it first, only one instance can run." -ForegroundColor Red
@@ -45,6 +53,7 @@ try {
     Write-Host "launching Isaac Sim - first start can take a few minutes while shaders compile..." -ForegroundColor Cyan
     & C:\isaacsim\python.bat scripts\rsl_rl\play.py `
         --task=Tracking-Flat-G1-v0 --num_envs=$NumEnvs `
-        --load_run $Run --checkpoint $Checkpoint
+        --load_run $Run --checkpoint $Checkpoint `
+        --motion_file $motion
 }
 finally { Pop-Location }
