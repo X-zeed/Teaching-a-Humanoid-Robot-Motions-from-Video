@@ -1,0 +1,123 @@
+# Runbook - running the whole pipeline yourself
+
+Every stage is a script in `pipeline/`. Nothing here needs Claude; this file is the whole procedure.
+Background on *why* each choice was made is in [PLAN.md](PLAN.md).
+
+`<clip>` below is a short name for one motion, e.g. `MOVE2`. Keep it consistent across all stages -
+every script derives its paths from it.
+
+---
+
+## One-time setup (already done on this machine)
+
+| What | How |
+|---|---|
+| Isaac Sim 5.0 + Isaac Lab 2.2.1 | installed at `C:\isaacsim`, `C:\IsaacLab` - see [SETUP_WINDOWS.md](SETUP_WINDOWS.md) |
+| GVHMR + GMR in WSL | conda envs `gvhmr`, `gmr` - see [SETUP_WSL.md](SETUP_WSL.md) |
+| BeyondMimic installed | `C:\isaacsim\python.bat -m pip install -e source/whole_body_tracking torch==2.7.0 torchvision==0.22.0` |
+| W&B | `C:\isaacsim\python.bat -m wandb login`, plus a registry named `Motions` (type: All Types) |
+| Power settings | sleep/screen-off = 0 on AC and battery; CPU capped at 80% |
+
+**Always pin torch** when pip-installing into Isaac Sim's python, or pip silently swaps in a CPU build.
+
+**Only one Isaac Sim can run at a time.** A second instance dies with a one-line
+`There was an error running python.` and nothing else. Close `kit.exe` before starting anything.
+
+---
+
+## Stage 1 - video to human pose (WSL)
+
+```bash
+wsl
+conda activate gvhmr && cd ~/GVHMR
+python tools/demo/demo.py --video=<your_video.mp4> -s
+```
+Copy the result to `data/gvhmr/<clip>/hmr4d_results.pt` and the source video to `data/raw/`.
+
+## Stage 2 - retarget to the G1 (WSL)
+
+```bash
+wsl
+bash /mnt/c/Bill/Project/g1-video2motion/pipeline/m1_retarget.sh <clip>
+bash /mnt/c/Bill/Project/g1-video2motion/pipeline/m1_pkl_to_csv.sh <clip>
+```
+Produces `data/retargeted/<clip>/csv/unitree_g1_<clip>.csv`.
+Add `--record_video` to the first script to get a MuJoCo playback to eyeball (it drops to ~1.5 FPS,
+so only do that when you want the video).
+
+## Stage 3 - build the motion file and publish it (Windows)
+
+```bash
+powershell -File C:\Bill\Project\g1-video2motion\pipeline\m2_csv_to_npz.ps1 -Clip <clip>
+powershell -File C:\Bill\Project\g1-video2motion\pipeline\m2_upload.ps1 -Clip <clip>
+```
+The npz must contain a file named literally `motion.npz` - `m2_upload.ps1` handles that. To sanity-check
+it in the GUI before training:
+```bash
+cd C:\Bill\Project\g1-video2motion\third_party\whole_body_tracking
+C:\isaacsim\python.bat scripts\replay_npz.py --motion_file ..\..\data\npz\<clip>\<clip>.npz
+```
+This is kinematic playback - the robot is posed frame by frame, gravity is not applied. It is not
+the robot balancing.
+
+## Stage 4 - train (Windows, hours)
+
+```bash
+powershell -File C:\Bill\Project\g1-video2motion\pipeline\m3_watchdog.ps1 -RunName <clip> -NumEnvs 1024
+```
+Use the watchdog rather than `m3_train.ps1`: this machine hard-powers-off under sustained load, and the
+watchdog restarts the run from the newest checkpoint and keeps `keep_awake.ps1` alongside it.
+Checkpoints land every 100 iterations, so a crash costs minutes.
+
+Watch progress on <https://wandb.ai/billwachi2550-/g1-video2motion>, or read the log:
+```bash
+powershell -Command "Get-Content C:\Bill\Project\g1-video2motion\experiments\train_*.log -Tail 40"
+```
+
+**Reading the numbers**
+- `Mean episode length` maxes out at **500** (`episode_length_s` 10 s x 50 Hz), not at the clip's
+  frame count. 465+ means the robot is surviving to timeout almost every episode.
+- Once episode length is near 500, `Mean reward` is the metric that matters - it tracks how *accurately*
+  the motion is followed. Stop when it stops climbing over a few thousand iterations.
+- Both numbers wobble run to run; one dip is noise, not a plateau.
+
+To stop: `taskkill /F /IM kit.exe`, and stop the watchdog first or it will restart the run.
+
+## Stage 5 - watch the trained policy
+
+Double-click **`G1 - Play Policy`** on the Desktop, or:
+```bash
+powershell -File C:\Bill\Project\g1-video2motion\pipeline\m3_play.ps1
+```
+It picks the newest checkpoint by iteration number on its own. To pin one:
+```bash
+powershell -File C:\Bill\Project\g1-video2motion\pipeline\m3_play.ps1 -Run <run_folder> -Checkpoint model_7200.pt
+```
+
+Unlike stage 3's replay, this one runs full physics - the robot is balancing itself.
+
+---
+
+## When something breaks
+
+| Symptom | Cause | Do this |
+|---|---|---|
+| `There was an error running python.` and nothing else | a second Isaac Sim, or an argparse error Kit swallowed | `taskkill /F /IM kit.exe`, then re-run and read the log from the top |
+| Training stops with no error, log ends mid-line | the machine hard-powered off | the watchdog resumes on its own; if it was not running, restart it |
+| Machine sleeps during a run | nothing is holding a power request | `keep_awake.ps1` must be running - the watchdog starts it |
+| `IndexError` on a path, or `/tmp` not found | upstream assumes Linux | look for a patch on the fork's `isaaclab-2.2.1-windows` branch before writing a new one |
+| Training resumes but reward reads ~0 | the stats buffer restarts empty | wait a few iterations; the weights are intact |
+
+## Where things live
+
+| Path | What |
+|---|---|
+| `data/raw/` | source videos |
+| `data/gvhmr/<clip>/` | GVHMR output |
+| `data/retargeted/<clip>/` | GMR pickles and csv |
+| `data/npz/<clip>/` | motion files for training |
+| `third_party/whole_body_tracking/logs/rsl_rl/g1_flat/<run>/` | checkpoints (`model_N.pt`) and onnx exports |
+| `experiments/` | training logs |
+
+`data/` and `experiments/` are gitignored. Our patches to BeyondMimic live on
+`X-zeed/whole_body_tracking`, branch `isaaclab-2.2.1-windows`.
