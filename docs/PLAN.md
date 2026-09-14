@@ -104,6 +104,45 @@ All on branch `isaaclab-2.2.1-windows` of `X-zeed/whole_body_tracking`.
 
 GMR needed **no patches** - the stock `smplx_to_g1.json` IK config works as-is.
 
+## Why training runs kept dying (investigated 2026-09-14)
+
+Two runs died mid-training. The Windows System event log gives the real cause, and it is **not** the
+job-object theory the launcher was first written against.
+
+| Event | Time | What it says |
+|---|---|---|
+| MOVE2-v2 log stops mid-line | 00:51 | iteration 185 |
+| Kernel-Power 41 | 00:59:25 | "rebooted without cleanly shutting down first" |
+| Kernel-Power 109/577/578 | 00:59:59-01:00:18 | a separate *system-initiated* reboot from Active |
+| MOVE2-v3 starts | 01:02:30 | |
+| Kernel-Power 566 + 506 | 01:05:08 | **entered Modern Standby**, 2.5 min after training started |
+| MOVE2-v3 log stops | 02:16 | iteration 1490 |
+| Kernel-Power 41 | 08:53:52 | second unclean shutdown - it never left standby cleanly |
+
+Supporting facts: no Kernel-Power 105 events, so the machine stayed on AC the whole time; no `Display`
+TDR events, so the GPU driver did not reset; no minidumps, so there was no blue screen - the system
+hung or lost power.
+
+**Conclusion:** the machine entered Modern Standby (S0) while Isaac Sim was saturating the dGPU, and
+hung. Both deaths fit this. `powercfg /a` confirms S0 low-power idle is the only standby state this
+firmware offers, and S3 is disabled because of it.
+
+Why the earlier power settings did not help: `Sleep after = 0` only blocks *idle-timeout* sleep.
+On a Modern Standby machine the screen-off timeout (it was 60 s on AC) leads into standby on its own,
+and `powercfg /requests` was empty - Isaac Sim never asserts a power request, so Windows considered the
+machine idle while it was training.
+
+**Fix applied (verified):**
+```
+powercfg /setacvalueindex SCHEME_CURRENT SUB_VIDEO VIDEOIDLE 0   # screen never off on AC
+powercfg /requestsoverride PROCESS kit.exe SYSTEM AWAYMODE       # admin; kit.exe now blocks sleep
+```
+The override persists across reboots; check it with `powercfg /requestsoverride`.
+
+If a run dies again despite this, the next step is to disable Modern Standby outright
+(`HKLM\SYSTEM\CurrentControlSet\Control\Power` -> `PlatformAoAcOverride` = 0, then reboot), which
+makes the machine fall back to S3.
+
 ## Risks / open questions
 - SMPL-X body model download requires a registered account (manual step for Bill).
 - BeyondMimic on Isaac Lab 2.2.1 / Windows is unproven. Fallback: **mjlab** (BeyondMimic on MuJoCo-Warp).
