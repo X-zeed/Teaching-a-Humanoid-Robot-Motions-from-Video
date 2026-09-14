@@ -37,7 +37,7 @@ if (Get-Process -Name kit -ErrorAction SilentlyContinue) {
 $resume = ""
 if ($LoadRun) {
     $resume = " --resume True --load_run $LoadRun"
-    if ($LoadCheckpoint) { $resume += " --load_checkpoint $LoadCheckpoint" }
+    if ($LoadCheckpoint) { $resume += " --checkpoint $LoadCheckpoint" }
 }
 
 $inner = "set WANDB_ENTITY=$Entity&& C:\isaacsim\python.bat scripts\rsl_rl\train.py " +
