@@ -1,0 +1,104 @@
+# Keep an M3 training run alive across the hard power-offs this machine suffers.
+#
+#   powershell -File pipeline\m3_watchdog.ps1 -RunName MOVE2
+#
+# The machine has hard-powered-off three times mid-training (no bluescreen, no
+# WHEA error, no thermal event, plugged in each time), so the run has to be
+# treated as something that can vanish at any moment. This watchdog:
+#   1. starts (or resumes from the newest checkpoint) a training run,
+#   2. holds a real power request while it lives (see keep_awake.ps1),
+#   3. restarts it from the newest checkpoint whenever it disappears.
+#
+# Run it from a scheduled task at logon to also survive a reboot.
+
+param(
+    [string]$RunName    = "MOVE2",
+    [string]$Motion     = "MOVE2",
+    [int]$NumEnvs       = 1024,
+    [int]$PollSeconds   = 60,
+    [int]$StartGrace    = 300,   # seconds to allow Isaac Sim to boot before judging it dead
+    [string]$Entity     = "billwachi2550-",
+    [string]$Org        = "billwachi2550--org",
+    [string]$Project    = "g1-video2motion"
+)
+
+$ErrorActionPreference = "Stop"
+
+$root    = Split-Path -Parent $PSScriptRoot
+$repo    = Join-Path $root "third_party\whole_body_tracking"
+$logRoot = Join-Path $repo "logs\rsl_rl\g1_flat"
+$expDir  = Join-Path $root "experiments"
+New-Item -ItemType Directory -Force -Path $expDir | Out-Null
+
+function Get-NewestCheckpoint {
+    # Newest model_N.pt across every run folder, ranked by N, not by file time.
+    $best = $null
+    foreach ($d in Get-ChildItem $logRoot -Directory -ErrorAction SilentlyContinue) {
+        foreach ($f in Get-ChildItem (Join-Path $d.FullName "model_*.pt") -ErrorAction SilentlyContinue) {
+            if ($f.Name -match '^model_(\d+)\.pt$') {
+                $n = [int]$Matches[1]
+                if ($n -gt 0 -and (-not $best -or $n -gt $best.Iter)) {
+                    $best = [PSCustomObject]@{ Run = $d.Name; File = $f.Name; Iter = $n }
+                }
+            }
+        }
+    }
+    $best
+}
+
+function Start-Run([string]$tag) {
+    $log    = Join-Path $expDir "train_$tag.log"
+    $resume = ""
+    $ckpt   = Get-NewestCheckpoint
+    if ($ckpt) {
+        $resume = " --resume True --load_run $($ckpt.Run) --checkpoint $($ckpt.File)"
+        "resuming from $($ckpt.Run)/$($ckpt.File) (iteration $($ckpt.Iter))"
+    } else {
+        "no checkpoint found - starting fresh"
+    }
+
+    $inner = "set WANDB_ENTITY=$Entity&& C:\isaacsim\python.bat scripts\rsl_rl\train.py " +
+             "--task=Tracking-Flat-G1-v0 " +
+             "--registry_name $Org/wandb-registry-motions/$Motion " +
+             "--num_envs $NumEnvs --headless --logger wandb " +
+             "--log_project_name $Project --run_name $tag$resume > `"$log`" 2>&1"
+
+    $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine      = "cmd.exe /c `"$inner`""
+        CurrentDirectory = $repo
+    }
+    if ($r.ReturnValue -ne 0) { throw "Win32_Process.Create failed with $($r.ReturnValue)" }
+    "started $tag (PID $($r.ProcessId)), log $log"
+}
+
+function Start-KeepAwake {
+    if (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+        Where-Object { $_.CommandLine -like "*keep_awake.ps1*" }) { return }
+    $ka = Join-Path $PSScriptRoot "keep_awake.ps1"
+    [void](Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ka`" -Process kit"
+    })
+    "keep_awake started"
+}
+
+$attempt = 0
+while ($true) {
+    $attempt++
+    $tag = "$RunName-w$attempt"
+
+    if (Get-Process kit -ErrorAction SilentlyContinue) {
+        "kit.exe already running - watching it instead of starting a new run"
+    } else {
+        Start-Run $tag
+        Start-Sleep -Seconds $StartGrace
+    }
+
+    Start-KeepAwake
+
+    while (Get-Process kit -ErrorAction SilentlyContinue) {
+        Start-Sleep -Seconds $PollSeconds
+    }
+
+    "$(Get-Date -Format o)  run ended - restarting from the newest checkpoint"
+    Start-Sleep -Seconds 20
+}

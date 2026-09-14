@@ -156,6 +156,35 @@ If a run dies again despite this, the next step is to disable Modern Standby out
 (`HKLM\SYSTEM\CurrentControlSet\Control\Power` -> `PlatformAoAcOverride` = 0, then reboot), which
 makes the machine fall back to S3.
 
+## Hard power-offs under load (2026-09-14)
+
+After the Modern Standby fix, the machine hard-powered-off again at 09:26 - and this time with **no**
+standby event beforehand, so standby does not explain it. What the logs rule out:
+
+| Checked | Result |
+|---|---|
+| `Kernel-Power 41` | present at 00:59, 08:53, 09:26 - three unclean shutdowns |
+| Minidumps | none - not a bluescreen |
+| WHEA-Logger | no hardware errors |
+| `Display` TDR | no GPU driver resets |
+| Thermal events | none |
+| Power source (`Kernel-Power 105`) | on AC throughout; charging normally at 27.6 W |
+| GPU power limit | firmware-locked at 80 W, not adjustable |
+
+All three deaths happened under sustained GPU load, while plugged in, with no software trace. That
+pattern fits a power-delivery or thermal limit at the hardware level, which the event log cannot
+confirm. **Root cause is unresolved**; the response is to make a crash cheap rather than keep hunting.
+
+**Mitigations in place:**
+- `save_interval` 500 -> 100, so a crash costs minutes rather than ~25 min of training.
+- `pipeline/m3_watchdog.ps1` restarts the run from the newest `model_N.pt` whenever `kit.exe`
+  disappears, and keeps `keep_awake.ps1` running alongside it. It picks the checkpoint by iteration
+  number across all run folders, not by file time.
+- Load reduced: `--num_envs` 2048 -> 1024, and CPU max processor state capped at 80% on both AC and
+  battery (`powercfg ... SUB_PROCESSOR PROCTHROTTLEMAX 80`).
+
+To survive a reboot as well, register the watchdog as a scheduled task at logon.
+
 ## Risks / open questions
 - SMPL-X body model download requires a registered account (manual step for Bill).
 - BeyondMimic on Isaac Lab 2.2.1 / Windows is unproven. Fallback: **mjlab** (BeyondMimic on MuJoCo-Warp).

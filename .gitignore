@@ -23,3 +23,4 @@ desktop.ini
 # Secrets
 .env
 wandb/
+experiments/watchdog.log
