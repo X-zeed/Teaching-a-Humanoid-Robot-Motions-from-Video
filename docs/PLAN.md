@@ -132,12 +132,25 @@ On a Modern Standby machine the screen-off timeout (it was 60 s on AC) leads int
 and `powercfg /requests` was empty - Isaac Sim never asserts a power request, so Windows considered the
 machine idle while it was training.
 
-**Fix applied (verified):**
+**Fix applied:**
 ```
-powercfg /setacvalueindex SCHEME_CURRENT SUB_VIDEO VIDEOIDLE 0   # screen never off on AC
-powercfg /requestsoverride PROCESS kit.exe SYSTEM AWAYMODE       # admin; kit.exe now blocks sleep
+powercfg /setacvalueindex SCHEME_CURRENT SUB_VIDEO  VIDEOIDLE   0   # screen never off
+powercfg /setdcvalueindex SCHEME_CURRENT SUB_VIDEO  VIDEOIDLE   0
+powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP  STANDBYIDLE 0   # battery was still 180 s
+powershell -File pipeline\keep_awake.ps1 -Process kit              # holds the actual request
 ```
-The override persists across reboots; check it with `powercfg /requestsoverride`.
+
+`powercfg /requestsoverride PROCESS kit.exe SYSTEM AWAYMODE` was tried first and **does not work**:
+an override only cancels requests a process already makes, and Isaac Sim makes none. Running
+`powercfg /requests` as admin with the override in place still printed `SYSTEM: None.`
+
+`pipeline/keep_awake.ps1` is the working fix - it calls `SetThreadExecutionState` with
+`ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_AWAYMODE_REQUIRED`, holds it while `kit.exe` lives, and
+releases it afterwards. Launch it (detached, via WMI) alongside every training run. Verify with
+`powercfg /requests` from an elevated prompt: `kit`'s stand-in should appear under SYSTEM.
+
+Note for anyone editing that script: Windows PowerShell 5.1 parses `0x80000000` as a negative Int32,
+which will not convert to the `uint32` the API takes - the flags are built with explicit casts.
 
 If a run dies again despite this, the next step is to disable Modern Standby outright
 (`HKLM\SYSTEM\CurrentControlSet\Control\Power` -> `PlatformAoAcOverride` = 0, then reboot), which
