@@ -31,9 +31,12 @@ $expDir  = Join-Path $root "experiments"
 New-Item -ItemType Directory -Force -Path $expDir | Out-Null
 
 function Get-NewestCheckpoint {
-    # Newest model_N.pt across every run folder, ranked by N, not by file time.
+    # Newest model_N.pt ranked by N, not by file time, and only among runs of this RunName.
+    # Scanning every run folder would resume a fresh motion from a policy trained on a different
+    # one - the checkpoint loads fine and the training silently continues from the wrong reference.
     $best = $null
-    foreach ($d in Get-ChildItem $logRoot -Directory -ErrorAction SilentlyContinue) {
+    foreach ($d in Get-ChildItem $logRoot -Directory -ErrorAction SilentlyContinue |
+                   Where-Object { $_.Name -like "*_$RunName-w*" }) {
         foreach ($f in Get-ChildItem (Join-Path $d.FullName "model_*.pt") -ErrorAction SilentlyContinue) {
             if ($f.Name -match '^model_(\d+)\.pt$') {
                 $n = [int]$Matches[1]

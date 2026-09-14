@@ -107,6 +107,36 @@ the second case, candidates are a contact/feet-airtime penalty or more training 
    GVHMR's global translation is still open, and it is an M1 data question, not an RL one. More
    training will not change it.
 
+### M1 defect found and fixed: vertical drift in the reference motion (2026-09-14)
+
+The hop during the kick traced back to the data, not the policy. Measured on `MOVE2.npz`, the lower
+foot's height wanders over a 9 cm range (0.054-0.144 m) - 74% of frames sit more than 2 cm above the
+clip minimum, and it drifts slowly (mean |dz/dt| 0.045 m/s) rather than bouncing. Cropping the source
+video to the feet over 4.6-7.0 s shows both feet flat on the floor for that entire window, so the
+motion is wrong, not the person.
+
+This is GVHMR's global translation: vertical position recovered from a single camera drifts. The
+policy was being trained to follow a target that floats up and down by 9 cm, so it learned to bob -
+and that is exactly the kind of behaviour that breaks on hardware.
+
+**Fix:** `pipeline/m2_ground_csv.py` computes, per frame, how far the lower foot sits above its
+contact height and subtracts that from the csv's root height; re-running `csv_to_npz` then produces
+velocities consistent with the corrected positions.
+
+| | before | after |
+|---|---|---|
+| lower-foot height range | 0.090 m | **0.002 m** |
+| std | 0.0215 | 0.0002 |
+| joint angle range | +/-1.73 rad | +/-1.73 rad (unchanged) |
+
+It assumes at least one foot is on the floor at all times - true for MOVE2, wrong for any motion with
+a real jump. Check before reusing it.
+
+Training restarted from scratch on the grounded motion (`MOVE2g`); the old 7,200 iterations were
+trained against the drifting reference and cannot be resumed onto a different one. The watchdog now
+only resumes from runs matching its own `-RunName`, so a fresh motion cannot silently pick up a policy
+trained on another.
+
 ### M4 - sim2sim
 Export the policy, run it in MuJoCo (`motion_tracking_controller`), check it survives a different
 physics engine before touching hardware.

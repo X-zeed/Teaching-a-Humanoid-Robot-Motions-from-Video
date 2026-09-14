@@ -75,6 +75,19 @@ C:\isaacsim\python.bat scripts\replay_npz.py --motion_file ..\..\data\npz\<clip>
 This is kinematic playback - the robot is posed frame by frame, gravity is not applied. It is not
 the robot balancing.
 
+### Ground the motion before training
+
+GVHMR's vertical translation drifts, which leaves the retargeted motion floating. Check it, and fix it
+if the lower foot is not roughly flat:
+
+```bash
+C:\isaacsim\python.bat C:\Bill\Project\g1-video2motion\pipeline\m2_ground_csv.py --clip <clip>
+```
+Then re-run `m2_csv_to_npz.ps1` against `<robot>_<clip>_grounded.csv` and upload that.
+On MOVE2 this cut the lower foot's height range from 9 cm to 2 mm.
+
+**Only use it when at least one foot is on the floor throughout** - it would flatten a real jump.
+
 ## Stage 4 - train (Windows, hours)
 
 ```bash
