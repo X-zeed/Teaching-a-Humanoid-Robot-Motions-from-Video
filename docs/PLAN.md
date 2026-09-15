@@ -201,6 +201,26 @@ Load Onnx model from .../policy.onnx successfully !
 The controller reports `joint_pos 29, joint_vel 29, actions 29`, matching the G1 the policy was
 trained on, and ran for 2.5 minutes with no error, fall or e-stop.
 
+**The policy falls immediately in MuJoCo (2026-09-15).** Not a packaging problem - the observation
+vector assembles correctly (58+3+6+3+3+29+29+29 = 160, matching the ONNX input) and the metadata
+carries the right joint order, gains, action scale and default pose.
+
+The cause is the task we trained. `Tracking-Flat-G1-v0` observes **`motion_anchor_pos_b`** and
+**`base_lin_vel`**, and both need to know where the robot is in the world:
+- In Isaac Sim they are ground truth, and the robot's origin coincides with the motion's.
+- Under `legged_control2` they come from a state estimator whose origin is its own, so at the very
+  first step `motion_anchor_pos_b` is far from anything seen in training. The policy is immediately
+  out of distribution, which is why it collapses instantly rather than drifting and falling later.
+
+BeyondMimic ships the fix as a separate task:
+```python
+class G1FlatWoStateEstimationEnvCfg(G1FlatEnvCfg):
+    self.observations.policy.motion_anchor_pos_b = None
+    self.observations.policy.base_lin_vel = None
+```
+**Anything that leaves Isaac Sim must be trained on `Tracking-Flat-G1-Wo-State-Estimation-v0`.**
+`m3_watchdog.ps1` now defaults to it; pass `-Task` to override. Retraining on it started as run `WSE`.
+
 **Three environment traps hit on the way, all now handled by the script:**
 1. `mujoco.launch.py` needs `ros-jazzy-mujoco-sim-ros2` (the simulator app), not just
    `ros-jazzy-mujoco-ros2-control` (the ros2_control plugin). Missing it fails with

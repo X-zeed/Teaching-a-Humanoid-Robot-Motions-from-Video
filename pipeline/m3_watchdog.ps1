@@ -14,6 +14,10 @@
 param(
     [string]$RunName    = "MOVE2",
     [string]$Motion     = "MOVE2",
+    # Tracking-Flat-G1-v0 observes motion_anchor_pos_b and base_lin_vel, which only a simulator
+    # knows exactly. Anything that leaves Isaac Sim needs the Wo-State-Estimation variant, which
+    # drops both - a policy trained with them falls immediately in MuJoCo.
+    [string]$Task       = "Tracking-Flat-G1-Wo-State-Estimation-v0",
     [int]$NumEnvs       = 1024,
     [int]$PollSeconds   = 60,
     [int]$StartGrace    = 300,   # seconds to allow Isaac Sim to boot before judging it dead
@@ -64,7 +68,7 @@ function Start-Run([string]$tag) {
     }
 
     $inner = "set WANDB_ENTITY=$Entity&& C:\isaacsim\python.bat scripts\rsl_rl\train.py " +
-             "--task=Tracking-Flat-G1-v0 " +
+             "--task=$Task " +
              "--registry_name $Org/wandb-registry-motions/$Motion " +
              "--num_envs $NumEnvs --headless --logger wandb " +
              "--log_project_name $Project --run_name $tag$resume > `"$log`" 2>&1"
