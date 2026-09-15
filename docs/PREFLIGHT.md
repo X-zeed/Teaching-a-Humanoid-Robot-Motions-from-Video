@@ -57,6 +57,20 @@ Variants that exist today:
 - [ ] A checkpoint appeared (`save_interval` is 100).
 - [ ] The ONNX export next to it is non-empty - that export path broke once on Windows.
 
+## 6. Before calling a policy deployable
+
+Tracking well in Isaac Sim is not the same as being usable on hardware. Check all four:
+
+- [ ] **Trained on the Wo-State-Estimation task** - section 1.
+- [ ] **Survives a different physics engine** - `mujoco.launch.py` with the exported onnx.
+- [ ] **Motor headroom** - `pipeline/eval_headroom.py`. Isaac Lab clamps torque to the real motors'
+      limits during training, so saturation never shows up in the reward. A policy that sits at the
+      ceiling will lag and overheat on hardware even though the simulation looked perfect.
+- [ ] **Robust to the world being different** - already covered by the training config, which
+      randomises friction (0.3-1.6), body COM (+/-2.5-5 cm) and joint zero offsets (+/-0.01 rad) at
+      startup, and shoves the robot every 1-3 s. This is also why mean episode length never reaches a
+      clean 500: the robot is being pushed, not failing.
+
 ---
 
 ## Known risks still ahead (M5)
