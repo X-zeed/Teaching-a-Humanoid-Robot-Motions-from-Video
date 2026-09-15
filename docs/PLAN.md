@@ -187,6 +187,30 @@ Option 1 is the one that carries forward. Note for M5: the real robot connects o
 static 192.168.123.11, and WSL's NAT networking will need bridging or a native Linux boot - check
 before relying on WSL for hardware.
 
+**Done (2026-09-15): `Ubuntu-24.04` installed as a second WSL distro** (the 26.04 one keeps GVHMR/GMR
+and is untouched), ROS 2 Jazzy + legged_control2 + Unitree + MuJoCo installed, and `unitree_bringup`
+and our `motion_tracking_controller` fork built. `pipeline/m4_install_ros.sh` does the whole thing
+after one sudo prompt.
+
+**The sim2sim launch runs and loads our policy:**
+```
+Successfully loaded 1 physics plugin(s)
+Configured and activated state_estimator / walking_controller
+Load Onnx model from .../policy.onnx successfully !
+```
+The controller reports `joint_pos 29, joint_vel 29, actions 29`, matching the G1 the policy was
+trained on, and ran for 2.5 minutes with no error, fall or e-stop.
+
+**Three environment traps hit on the way, all now handled by the script:**
+1. `mujoco.launch.py` needs `ros-jazzy-mujoco-sim-ros2` (the simulator app), not just
+   `ros-jazzy-mujoco-ros2-control` (the ros2_control plugin). Missing it fails with
+   `package 'mujoco_sim_ros2' not found`.
+2. The three buildfarms publish independently, so versions must be aligned together.
+3. **packages.ros.org carries an unrelated project under the same `ros-jazzy-mujoco-ros2-control`
+   name, with a version string that sorts higher**, so plain apt installs the wrong one and the
+   physics plugin fails to register against `mujoco_sim_ros2::MujocoPhysicsPlugin` - the sim then
+   starts with no controllers. An apt preference pins these names to the buildfarm.
+
 ### M5 - Real robot
 Deploy via `HybridRobotics/motion_tracking_controller` onto the real G1. Safety first: hoist/gantry,
 start from a slow/scaled motion.
