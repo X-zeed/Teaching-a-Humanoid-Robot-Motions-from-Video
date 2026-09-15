@@ -56,7 +56,18 @@ sudo apt-get install -y ros-jazzy-legged-control-base
 # mujoco-ros2-control is the ros2_control plugin; mujoco-sim-ros2 is the simulator app that
 # mujoco.launch.py actually launches. Installing only the first fails at launch with
 # "package 'mujoco_sim_ros2' not found".
-sudo apt-get install -y ros-jazzy-mujoco-ros2-control ros-jazzy-mujoco-sim-ros2
+#
+# Both names also exist on packages.ros.org as a *different* upstream project, and its version
+# string sorts higher, so plain apt installs the wrong mujoco-ros2-control. The plugin then fails to
+# register against mujoco_sim_ros2's base class and the sim starts with no controllers. Pin the
+# simulation buildfarm as the source for these.
+sudo tee /etc/apt/preferences.d/qiayuanl-mujoco.pref >/dev/null <<'PREF'
+Package: ros-jazzy-mujoco-ros2-control ros-jazzy-mujoco-ros2-control-dbgsym ros-jazzy-mujoco-ros2-control-demos ros-jazzy-mujoco-sim-ros2 ros-jazzy-mujoco-ament
+Pin: origin github.com
+Pin-Priority: 1001
+PREF
+sudo apt-get update
+sudo apt-get install -y --allow-downgrades ros-jazzy-mujoco-ros2-control ros-jazzy-mujoco-sim-ros2
 sudo apt-get install -y ros-jazzy-unitree-description ros-jazzy-unitree-systems
 
 echo "== align all ros-jazzy versions =="
