@@ -162,8 +162,30 @@ fixes - the G1's hip cannot reach the human's kick height, and lifting slightly 
 gap. Watch it in M4 and M5: landing impact is exactly where engines and reality disagree most.
 
 ### M4 - sim2sim
-Export the policy, run it in MuJoCo (`motion_tracking_controller`), check it survives a different
+Run the exported policy in MuJoCo via `motion_tracking_controller`, and check it survives a different
 physics engine before touching hardware.
+
+**Blocker found (2026-09-15): the deployment stack needs Ubuntu 24.04, our WSL is 26.04.**
+
+`motion_tracking_controller` is not a Python tool - it is a C++ ROS 2 **Jazzy** package built on
+`legged_control2`, and it is what M5 uses too:
+```
+ros2 launch motion_tracking_controller mujoco.launch.py policy_path:=<onnx>   # M4
+ros2 launch motion_tracking_controller real.launch.py  network_interface:=... # M5
+```
+ROS 2 Jazzy targets Ubuntu 24.04 (Noble), and the `legged_control2` and Unitree apt sources it needs
+are published for `noble-jazzy-amd64` only. Our WSL distro is Ubuntu 26.04 ("resolute"), so those
+packages cannot be installed there.
+
+**Options:**
+1. Install `Ubuntu-24.04` as a second WSL distro and build the ROS stack there. Matches upstream, and
+   M5 needs this same stack regardless. `wsl --install -d Ubuntu-24.04`; ~760 GB free on C:.
+2. Do M4 with a plain MuJoCo Python harness (or mjlab) instead. Lighter, but it is not the path M5
+   runs on, so a pass there proves less.
+
+Option 1 is the one that carries forward. Note for M5: the real robot connects over ethernet at a
+static 192.168.123.11, and WSL's NAT networking will need bridging or a native Linux boot - check
+before relying on WSL for hardware.
 
 ### M5 - Real robot
 Deploy via `HybridRobotics/motion_tracking_controller` onto the real G1. Safety first: hoist/gantry,

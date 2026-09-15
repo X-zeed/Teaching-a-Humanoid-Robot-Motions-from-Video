@@ -4,3 +4,6 @@
 [submodule "third_party/whole_body_tracking"]
 	path = third_party/whole_body_tracking
 	url = https://github.com/X-zeed/whole_body_tracking.git
+[submodule "third_party/motion_tracking_controller"]
+	path = third_party/motion_tracking_controller
+	url = https://github.com/X-zeed/motion_tracking_controller.git
