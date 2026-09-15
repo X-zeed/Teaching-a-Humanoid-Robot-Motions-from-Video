@@ -137,6 +137,19 @@ wsl bash /mnt/c/Bill/Project/g1-video2motion/pipeline/compare_playback.sh MOVE2 
 
 ---
 
+## After a sim2sim run, check the simulator actually died
+
+Closing the MuJoCo window does not stop `mujoco_sim`. Two of them survived a test here and sat at
+~400% CPU each, starving the trainer's data loading - iteration time went from 4.7 s to 5.5 s, about
+14% slower, with no sign of it on the Windows side.
+
+```bash
+wsl -d Ubuntu-24.04 -e bash -c 'ps -eo comm,pcpu --sort=-pcpu | head -5'
+wsl -d Ubuntu-24.04 -e bash -c 'pkill -f mujoco_sim; pkill -f "ros2 launch"'
+```
+
+`nvidia-smi` will not show these - they burn CPU, not GPU. Check with `ps` inside the distro.
+
 ## When something breaks
 
 | Symptom | Cause | Do this |
