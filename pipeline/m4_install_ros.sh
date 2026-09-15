@@ -59,6 +59,13 @@ sudo apt-get install -y ros-jazzy-legged-control-base
 sudo apt-get install -y ros-jazzy-mujoco-ros2-control ros-jazzy-mujoco-sim-ros2
 sudo apt-get install -y ros-jazzy-unitree-description ros-jazzy-unitree-systems
 
+echo "== align all ros-jazzy versions =="
+# The three buildfarms publish on their own schedules, so a fresh install can mix a Sept-5
+# mujoco_ros2_control with a Sept-13 mujoco_sim_ros2 and the physics plugin then fails to register
+# ("class ... with base class type mujoco_sim_ros2::MujocoPhysicsPlugin does not exist").
+# legged_control2's docs are explicit that these must move together.
+sudo apt-get install -y --only-upgrade 'ros-jazzy-*'
+
 echo "== workspace =="
 mkdir -p ~/colcon_ws/src
 cd ~/colcon_ws/src
