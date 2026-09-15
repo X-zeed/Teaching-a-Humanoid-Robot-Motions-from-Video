@@ -38,6 +38,7 @@ Monocular video -> whole-body motion on a **Unitree G1 (29 dof)**.
 | `experiments/` | *(gitignored)* run logs, checkpoints (real logs on W&B) |
 
 ## Start here
+- [docs/PREFLIGHT.md](docs/PREFLIGHT.md) - check this before starting a long training run
 - [docs/RUNBOOK.md](docs/RUNBOOK.md) - how to run every stage yourself
 - [docs/PLAN.md](docs/PLAN.md) - milestones + decision log
 - [docs/SETUP_WINDOWS.md](docs/SETUP_WINDOWS.md) - Isaac Sim / Isaac Lab
