@@ -50,7 +50,10 @@ function Get-NewestCheckpoint {
 }
 
 function Start-Run([string]$tag) {
-    $log    = Join-Path $expDir "train_$tag.log"
+    # A unique log per launch. Reusing one name silently loses the run: if anything still holds the
+    # previous file, cmd's redirect fails and the process exits before writing a single line.
+    $stamp  = Get-Date -Format "yyyyMMdd_HHmmss"
+    $log    = Join-Path $expDir "train_${tag}_$stamp.log"
     $resume = ""
     $ckpt   = Get-NewestCheckpoint
     if ($ckpt) {
