@@ -231,7 +231,7 @@ class G1FlatWoStateEstimationEnvCfg(G1FlatEnvCfg):
    physics plugin fails to register against `mujoco_sim_ros2::MujocoPhysicsPlugin` - the sim then
    starts with no controllers. An apt preference pins these names to the buildfarm.
 
-### M5 - Real robot
+### M5 - Real robot  *(deferred - needs the robot on site)*
 Deploy via `HybridRobotics/motion_tracking_controller` onto the real G1. Safety first: hoist/gantry,
 start from a slow/scaled motion.
 
