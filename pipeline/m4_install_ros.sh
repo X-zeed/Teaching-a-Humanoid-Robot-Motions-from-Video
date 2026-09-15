@@ -53,7 +53,10 @@ sudo apt-get update
 
 echo "== legged_control2, MuJoCo, Unitree packages =="
 sudo apt-get install -y ros-jazzy-legged-control-base
-sudo apt-get install -y ros-jazzy-mujoco-ros2-control
+# mujoco-ros2-control is the ros2_control plugin; mujoco-sim-ros2 is the simulator app that
+# mujoco.launch.py actually launches. Installing only the first fails at launch with
+# "package 'mujoco_sim_ros2' not found".
+sudo apt-get install -y ros-jazzy-mujoco-ros2-control ros-jazzy-mujoco-sim-ros2
 sudo apt-get install -y ros-jazzy-unitree-description ros-jazzy-unitree-systems
 
 echo "== workspace =="
