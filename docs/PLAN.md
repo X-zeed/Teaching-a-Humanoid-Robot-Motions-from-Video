@@ -137,6 +137,30 @@ trained against the drifting reference and cannot be resumed onto a different on
 only resumes from runs matching its own `-RunName`, so a fresh motion cannot silently pick up a policy
 trained on another.
 
+**M3 is done (2026-09-15).** Trained on the grounded motion `MOVE2g` to iteration 12,000.
+
+| Metric | Value |
+|---|---|
+| Mean reward | 31.96 (best on the drifting motion was 29.00) |
+| Mean episode length | 488 / 500 (98%) |
+| Foot within 2 cm of the floor | 98.4% of steps (22.4% of steps were above it at iteration 1,000) |
+| Peak support-foot lift during the kick | 4.1 cm (7.6 cm at iteration 1,000) |
+
+Artifacts (gitignored, on disk):
+```
+experiments/final/MOVE2g/model_12000.pt   rsl_rl checkpoint
+experiments/final/MOVE2g/policy.onnx      exported policy for M4/M5
+experiments/final/MOVE2g/MOVE2g.npz       the reference it tracks
+```
+Source run `logs/rsl_rl/g1_flat/2026-09-15_09-09-04_MOVE2G-w1`; registry
+`billwachi2550--org/wandb-registry-motions/MOVE2g`.
+
+**The one open deviation:** the support foot lifts ~4 cm during the kick against a reference that
+never exceeds 0.2 cm. It fell steadily with training (7.6 -> 5.8 -> 3.2 cm) and has sat between 3 and
+5 cm since iteration 5,000, so it looks like this motion's floor rather than something more training
+fixes - the G1's hip cannot reach the human's kick height, and lifting slightly is how it closes the
+gap. Watch it in M4 and M5: landing impact is exactly where engines and reality disagree most.
+
 ### M4 - sim2sim
 Export the policy, run it in MuJoCo (`motion_tracking_controller`), check it survives a different
 physics engine before touching hardware.

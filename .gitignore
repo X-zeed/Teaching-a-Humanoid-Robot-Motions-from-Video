@@ -1,6 +1,7 @@
 # Large data + run outputs (never commit)
 data/
 experiments/
+
 *.pt
 *.pkl
 *.npz
@@ -23,4 +24,3 @@ desktop.ini
 # Secrets
 .env
 wandb/
-experiments/watchdog.log
