@@ -201,7 +201,37 @@ Load Onnx model from .../policy.onnx successfully !
 The controller reports `joint_pos 29, joint_vel 29, actions 29`, matching the G1 the policy was
 trained on, and ran for 2.5 minutes with no error, fall or e-stop.
 
-**The policy falls immediately in MuJoCo (2026-09-15).** Not a packaging problem - the observation
+**The real cause: the policy was being started at t=0 (2026-09-16).**
+`mujoco.launch.py` activated `walking_controller` immediately. On hardware the operator brings the
+robot up in standby (`L1+A`) and only hands over to the policy (`R1+A`) once it is settled - the
+launch skipped that. Started cold, the robot was at hip **+2.85 rad** (folded) on the very first
+`/joint_states` message, which looked exactly like "the policy is bad" and cost a retrain to chase.
+
+With `start_standby:=true` on our fork:
+
+| moment | hip | knee | |
+|---|---|---|---|
+| standby settled | +0.31 | +0.66 | standing |
+| 1 s after handover | +0.17 | +0.17 | standing |
+| 6 s after handover | +0.58 | +0.39 | standing |
+
+```
+ros2 launch motion_tracking_controller mujoco.launch.py policy_path:=<onnx> start_standby:=true
+ros2 control switch_controllers --deactivate standby_controller --activate walking_controller
+```
+
+Two things made this take far longer than it should have:
+- `mujoco_sim` opens a **Wayland** window under WSLg, so `xlsclients` shows nothing and it looks
+  headless. It is not - the window is there.
+- `/odom` is the state estimator's output and diverges once the robot is down (x=175 m, z=-624 m
+  here), and `/wrench_L*_FOOT` is not a ground-contact force. Neither can referee "is it standing".
+  `/joint_states` can: a standing G1 sits near hip -0.3, knee +0.7; a hip past ~1.5 rad has folded.
+
+**Still unresolved:** whether the Wo-State-Estimation retrain was necessary at all. It is the right
+task for deployment regardless, so the run is not wasted, but the original policy was never given a
+fair test.
+
+**Earlier (wrong) conclusion, kept for the record: the policy falls immediately in MuJoCo (2026-09-15).** Not a packaging problem - the observation
 vector assembles correctly (58+3+6+3+3+29+29+29 = 160, matching the ONNX input) and the metadata
 carries the right joint order, gains, action scale and default pose.
 
