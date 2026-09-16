@@ -137,6 +137,25 @@ wsl bash /mnt/c/Bill/Project/g1-video2motion/pipeline/compare_playback.sh MOVE2 
 
 ---
 
+## Watch the policy live in MuJoCo, without ROS
+
+This is the check that matters for the real robot, and it costs no GPU - MuJoCo is CPU-only, so it
+runs alongside a training job without slowing it down.
+
+```bash
+wsl -d Ubuntu-24.04 -- bash -lc "cd /mnt/c/Bill/Project/g1-video2motion && ~/mjsim/bin/python pipeline/m4_standalone_sim2sim.py --policy experiments/final/<policy>/policy.onnx --motion data/npz/MOVE2g/MOVE2g.npz --model experiments/simcheck/mjcf/g1.xml --live"
+```
+
+Drop `--live` and pass `--video out.mp4` to record instead of watching. `--live` paces the control
+loop against wall-clock time, waits 3 s before the robot moves, and holds the window open after the
+motion ends - the motion is only 11 s, and closing on the last frame made the window look like it had
+never opened. The tilt report prints after the window is closed.
+
+The venv is `~/mjsim` inside Ubuntu-24.04 (`mujoco`, `onnxruntime`, `imageio`); rebuild it with
+`python3 -m venv ~/mjsim && ~/mjsim/bin/pip install mujoco onnxruntime imageio imageio-ffmpeg numpy`.
+
+---
+
 ## After a sim2sim run, check the simulator actually died
 
 Closing the MuJoCo window does not stop `mujoco_sim`. Two of them survived a test here and sat at
@@ -161,6 +180,8 @@ wsl -d Ubuntu-24.04 -e bash -c 'pkill -f mujoco_sim; pkill -f "ros2 launch"'
 | `FileNotFoundError: ...\logs
 sl_rl\g1_flat` | `play.py` and `train.py` resolve `logs/` against the **current directory**, so running them from anywhere else (e.g. `C:\Windows\System32`) looks in the wrong place | use the Desktop icons, or `cd /d C:\Bill\Project\g1-video2motion	hird_party\whole_body_tracking` first |
 | Training resumes but reward reads ~0 | the stats buffer restarts empty | wait a few iterations; the weights are intact |
+| A Linux GUI window never appears, but penguin icons sit on the taskbar and will not open | WSLg is wedged - the window exists, the compositor cannot show it | `wsl --shutdown`, wait ~10 s, then re-run. Training is unaffected: it runs on Windows, not in WSL |
+| `OSError: [WinError 4551] An Application Control policy has blocked this file` | Windows Application Control refuses to load `mujoco.dll` under `C:\isaacsim` | run MuJoCo from WSL instead (above). Changing that policy is a machine security setting, not a project fix |
 
 ## Where things live
 
