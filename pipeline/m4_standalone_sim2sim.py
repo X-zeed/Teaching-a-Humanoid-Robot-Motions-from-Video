@@ -18,6 +18,7 @@ The observation layout comes from the ONNX metadata, which the controller prints
 
 import argparse
 import json
+import time
 import pathlib
 
 import mujoco
@@ -67,6 +68,8 @@ def main() -> None:
     ap.add_argument("--video", default="")
     ap.add_argument("--seconds", type=float, default=11.0)
     ap.add_argument("--report", default="")
+    ap.add_argument("--live", action="store_true",
+                    help="Open a MuJoCo window and run at wall-clock speed instead of as fast as possible.")
     args = ap.parse_args()
 
     sess = ort.InferenceSession(args.policy, providers=["CPUExecutionProvider"])
@@ -132,6 +135,14 @@ def main() -> None:
     sub_steps = max(1, int(round(ctrl_dt / m.opt.timestep)))
     total = int(args.seconds / ctrl_dt)
 
+    viewer_handle = None
+    if args.live:
+        from mujoco import viewer as mj_viewer
+        viewer_handle = mj_viewer.launch_passive(m, d)
+        viewer_handle.cam.distance = 3.5
+        viewer_handle.cam.elevation = -15
+        viewer_handle.cam.azimuth = 135
+
     renderer = None
     frames = []
     if args.video:
@@ -142,6 +153,7 @@ def main() -> None:
 
     prev_action = np.zeros(29)
     tilts, heights = [], []
+    wall_start = time.time()
 
     for k in range(total):
         t = min(k, len(ref_q) - 1)
@@ -183,10 +195,22 @@ def main() -> None:
         tilts.append(float(np.degrees(np.arccos(np.clip(1 - 2 * (x * x + y * y), -1, 1)))))
         heights.append(float(d.qpos[2]))
 
+        if viewer_handle is not None:
+            if not viewer_handle.is_running():
+                break
+            viewer_handle.cam.lookat[:] = d.qpos[:3]
+            viewer_handle.sync()
+            slack = wall_start + (k + 1) * ctrl_dt - time.time()
+            if slack > 0:
+                time.sleep(slack)
+
         if renderer is not None and k % 2 == 0:
             cam.lookat[:] = d.qpos[:3]
             renderer.update_scene(d, cam)
             frames.append(renderer.render())
+
+    if viewer_handle is not None:
+        viewer_handle.close()
 
     tilts, heights = np.array(tilts), np.array(heights)
     lines = [
