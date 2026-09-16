@@ -1,0 +1,216 @@
+"""Run a trained policy in plain MuJoCo, with no ROS in the way, and record a video.
+
+Why this exists: every attempt to judge the policy through `motion_tracking_controller` was blocked by
+something else - a Wayland window that looked headless, a state estimator that diverges once the robot
+is down, foot wrenches that are not ground contact forces, and a default PD too soft to hold the robot
+at all. This runs the exported ONNX against the same MJCF the ROS stack uses, owns every variable, and
+writes an mp4.
+
+    python pipeline/m4_standalone_sim2sim.py \
+        --policy experiments/final/WSE/policy.onnx \
+        --motion data/npz/MOVE2g/MOVE2g.npz \
+        --model  experiments/simcheck/mjcf/g1.xml \
+        --video  experiments/compare/mujoco_WSE.mp4
+
+The observation layout comes from the ONNX metadata, which the controller prints on load:
+    command(58) + motion_anchor_ori_b(6) + base_ang_vel(3) + joint_pos(29) + joint_vel(29) + actions(29)
+"""
+
+import argparse
+import json
+import pathlib
+
+import mujoco
+import numpy as np
+import onnxruntime as ort
+
+
+def quat_mul(a, b):
+    w1, x1, y1, z1 = a
+    w2, x2, y2, z2 = b
+    return np.array([
+        w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+        w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+        w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+        w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+    ])
+
+
+def quat_conj(q):
+    w, x, y, z = q
+    return np.array([w, -x, -y, -z])
+
+
+def quat_rotate_inverse(q, v):
+    """Rotate v from world into the frame described by quaternion q (w, x, y, z)."""
+    w, x, y, z = q
+    qv = np.array([x, y, z])
+    a = v * (2.0 * w * w - 1.0)
+    b = np.cross(qv, v) * (2.0 * w)
+    c = qv * (2.0 * np.dot(qv, v))
+    return a - b + c
+
+
+def sixd_from_quat(q):
+    """The 6D orientation Isaac Lab feeds the policy: `matrix_from_quat(q)[..., :2].reshape(-1)`,
+    i.e. the first two columns flattened row-major - [m00, m01, m10, m11, m20, m21]."""
+    R = np.zeros(9)
+    mujoco.mju_quat2Mat(R, q)
+    return R.reshape(3, 3)[:, :2].reshape(-1)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--policy", required=True)
+    ap.add_argument("--motion", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--video", default="")
+    ap.add_argument("--seconds", type=float, default=11.0)
+    ap.add_argument("--report", default="")
+    args = ap.parse_args()
+
+    sess = ort.InferenceSession(args.policy, providers=["CPUExecutionProvider"])
+    meta = sess.get_modelmeta().custom_metadata_map
+
+    def arr(key, expect=29):
+        # The exporter writes these comma-separated. Parsing them as whitespace-separated silently
+        # yields a single value, which then broadcasts and quietly ruins every torque.
+        raw = meta[key].strip().strip("[]")
+        vals = np.array([float(x) for x in raw.replace(",", " ").split()])
+        if len(vals) != expect:
+            raise SystemExit(f"{key}: parsed {len(vals)} values, expected {expect}")
+        return vals
+
+    joint_names = [s.strip() for s in meta["joint_names"].strip("[]").split(",")]
+    stiffness = arr("joint_stiffness")
+    damping = arr("joint_damping")
+    default_q = arr("default_joint_pos")
+    action_scale = arr("action_scale")
+    anchor_body = meta["anchor_body_name"].strip()
+
+    motion = np.load(args.motion)
+    ref_q = motion["joint_pos"]          # (T, 29) in the same joint order
+    ref_dq = motion["joint_vel"]
+    ref_body_quat = motion["body_quat_w"]  # (T, 14, 4) wxyz
+    fps = int(motion["fps"][0])
+
+    m = mujoco.MjModel.from_xml_path(args.model)
+    d = mujoco.MjData(m)
+    mujoco.mj_resetData(m, d)
+
+    # Map the policy's joint order onto MuJoCo's.
+    qadr, dadr = [], []
+    for name in joint_names:
+        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, name)
+        if j < 0:
+            raise SystemExit(f"joint {name} not in the model")
+        qadr.append(m.jnt_qposadr[j])
+        dadr.append(m.jnt_dofadr[j])
+    qadr, dadr = np.array(qadr), np.array(dadr)
+
+    # Isaac Lab clamps torque to the motors' limits during training, so the policy has never had more
+    # than this available. The MJCF carries the same numbers as actuatorfrcrange.
+    tau_limit = np.full(len(joint_names), np.inf)
+    for i, name in enumerate(joint_names):
+        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, name)
+        lo, hi = m.jnt_actfrcrange[j] if hasattr(m, "jnt_actfrcrange") else (0.0, 0.0)
+        if hi > 0:
+            tau_limit[i] = hi
+
+    anchor_idx = 7  # torso_link, per the metadata's body_names order
+    anchor_bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, anchor_body)
+    if anchor_bid < 0:
+        raise SystemExit(f"anchor body {anchor_body} not in the model")
+
+    # Start the robot at the motion's first frame, which is where training always resets it.
+    d.qpos[qadr] = ref_q[0]
+    d.qpos[2] = float(motion["body_pos_w"][0, 0, 2])
+    d.qpos[3:7] = motion["body_quat_w"][0, 0]
+    mujoco.mj_forward(m, d)
+
+    ctrl_dt = 1.0 / fps
+    sub_steps = max(1, int(round(ctrl_dt / m.opt.timestep)))
+    total = int(args.seconds / ctrl_dt)
+
+    renderer = None
+    frames = []
+    if args.video:
+        renderer = mujoco.Renderer(m, height=480, width=640)
+        cam = mujoco.MjvCamera()
+        mujoco.mjv_defaultCamera(cam)
+        cam.distance, cam.elevation, cam.azimuth = 3.5, -15, 135
+
+    prev_action = np.zeros(29)
+    tilts, heights = [], []
+
+    for k in range(total):
+        t = min(k, len(ref_q) - 1)
+
+        q = d.qpos[qadr].copy()
+        dq = d.qvel[dadr].copy()
+        base_quat = d.qpos[3:7].copy()
+
+        # The reference anchor's orientation expressed in the ROBOT's anchor frame (torso_link),
+        # matching motion_anchor_ori_b's subtract_frame_transforms - not the pelvis.
+        robot_anchor_q = d.xquat[anchor_bid].copy()
+        rel = quat_mul(quat_conj(robot_anchor_q), ref_body_quat[t, anchor_idx])
+        anchor_ori_b = sixd_from_quat(rel)
+
+        # MuJoCo already reports a free joint's angular velocity in the body frame, which is what
+        # Isaac Lab's base_ang_vel is - rotating it again would double-apply the transform.
+        base_ang_vel = d.qvel[3:6].copy()
+
+        obs = np.concatenate([
+            ref_q[t], ref_dq[t],          # command (58)
+            anchor_ori_b,                 # 6
+            base_ang_vel,                 # 3
+            q - default_q,                # joint_pos, relative (29)
+            dq,                           # joint_vel (29)
+            prev_action,                  # actions (29)
+        ]).astype(np.float32)[None, :]
+
+        action = sess.run(None, {"obs": obs, "time_step": np.array([[t]], dtype=np.float32)})[0][0]
+        prev_action = action
+
+        target = default_q + action_scale * action
+        for _ in range(sub_steps):
+            tau = stiffness * (target - d.qpos[qadr]) - damping * d.qvel[dadr]
+            tau = np.clip(tau, -tau_limit, tau_limit)
+            d.qfrc_applied[dadr] = tau
+            mujoco.mj_step(m, d)
+
+        w, x, y, z = d.qpos[3:7]
+        tilts.append(float(np.degrees(np.arccos(np.clip(1 - 2 * (x * x + y * y), -1, 1)))))
+        heights.append(float(d.qpos[2]))
+
+        if renderer is not None and k % 2 == 0:
+            cam.lookat[:] = d.qpos[:3]
+            renderer.update_scene(d, cam)
+            frames.append(renderer.render())
+
+    tilts, heights = np.array(tilts), np.array(heights)
+    lines = [
+        f"policy {pathlib.Path(args.policy).parent.name}   motion {pathlib.Path(args.motion).name}",
+        f"steps {len(tilts)} at {fps} Hz",
+        f"pelvis height  start {heights[0]:.3f}  min {heights.min():.3f}  end {heights[-1]:.3f} m",
+        f"tilt from up   max {tilts.max():5.1f}  end {tilts[-1]:5.1f} deg",
+        f"verdict: {'STAYS UP' if tilts[-1] < 30 and heights[-1] > 0.5 else 'FALLS'}",
+        "",
+        "tilt over time:",
+    ]
+    for i in range(0, len(tilts), max(1, len(tilts) // 10)):
+        lines.append(f"  {i/fps:5.2f}s  tilt {tilts[i]:5.1f} deg  z {heights[i]:.3f}")
+    report = "\n".join(lines)
+    print(report)
+    if args.report:
+        pathlib.Path(args.report).write_text(report + "\n", encoding="utf-8")
+
+    if frames:
+        import imageio.v2 as imageio
+        pathlib.Path(args.video).parent.mkdir(parents=True, exist_ok=True)
+        imageio.mimsave(args.video, frames, fps=fps // 2)
+        print(f"wrote {args.video}")
+
+
+if __name__ == "__main__":
+    main()
