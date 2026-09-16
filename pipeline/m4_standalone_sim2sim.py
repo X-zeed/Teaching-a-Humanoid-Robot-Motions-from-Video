@@ -142,6 +142,9 @@ def main() -> None:
         viewer_handle.cam.distance = 3.5
         viewer_handle.cam.elevation = -15
         viewer_handle.cam.azimuth = 135
+        print("MuJoCo window is open. If you cannot see it, look for it on the taskbar.")
+        print("Starting in 3 seconds; the window stays open after the motion ends.", flush=True)
+        time.sleep(3.0)
 
     renderer = None
     frames = []
@@ -210,6 +213,12 @@ def main() -> None:
             frames.append(renderer.render())
 
     if viewer_handle is not None:
+        # The motion is only 11 s; closing here would make the window flash past. Hold the
+        # final pose on screen so the camera can still be moved, until the window is closed.
+        print("motion finished - close the MuJoCo window to exit", flush=True)
+        while viewer_handle.is_running():
+            viewer_handle.sync()
+            time.sleep(1.0 / 30.0)
         viewer_handle.close()
 
     tilts, heights = np.array(tilts), np.array(heights)
