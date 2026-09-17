@@ -99,6 +99,17 @@ def main() -> None:
     for j in order:
         out.append(f"  {joint_names[j]:28s} {use_t[:, j].max()*100:5.1f}%  (limit {lim_t[j]:.0f} Nm)")
 
+    # The MuJoCo fall starts as a joint velocity spike, not a torque one, so report velocity the
+    # same way: the comparison only means something if both sides measure the same quantity.
+    out += ["", "worst joints by peak velocity:"]
+    for j in np.argsort(vel.max(axis=0))[::-1][:6]:
+        out.append(f"  {joint_names[j]:28s} {vel[:, j].max():6.2f} rad/s  ({use_v[:, j].max()*100:5.1f}% of limit)")
+
+    out += ["", "peak joint velocity over time (rad/s, every 10 steps):"]
+    for k in range(0, len(vel), 10):
+        j = int(np.argmax(vel[k]))
+        out.append(f"  {k/50:5.2f}s  {vel[k].max():6.2f}  {joint_names[j]}")
+
     with open(args_cli.report, "w", encoding="utf-8") as f:
         f.write(chr(10).join(out) + chr(10))
 

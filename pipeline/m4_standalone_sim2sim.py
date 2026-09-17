@@ -68,6 +68,8 @@ def main() -> None:
     ap.add_argument("--video", default="")
     ap.add_argument("--seconds", type=float, default=11.0)
     ap.add_argument("--report", default="")
+    ap.add_argument("--trace", default="",
+                    help="Write a per-step csv of torque use and tracking error, for diagnosing a fall.")
     ap.add_argument("--live", action="store_true",
                     help="Open a MuJoCo window and run at wall-clock speed instead of as fast as possible.")
     args = ap.parse_args()
@@ -156,6 +158,7 @@ def main() -> None:
 
     prev_action = np.zeros(29)
     tilts, heights = [], []
+    trace_rows = []
     wall_start = time.time()
 
     for k in range(total):
@@ -188,11 +191,26 @@ def main() -> None:
         prev_action = action
 
         target = default_q + action_scale * action
+        peak_use = np.zeros(29)
         for _ in range(sub_steps):
-            tau = stiffness * (target - d.qpos[qadr]) - damping * d.qvel[dadr]
-            tau = np.clip(tau, -tau_limit, tau_limit)
+            raw = stiffness * (target - d.qpos[qadr]) - damping * d.qvel[dadr]
+            tau = np.clip(raw, -tau_limit, tau_limit)
+            # What the PD asked for, before the clamp - the ratio is how saturated the motor is.
+            peak_use = np.maximum(peak_use, np.abs(raw) / tau_limit)
             d.qfrc_applied[dadr] = tau
             mujoco.mj_step(m, d)
+
+        if args.trace:
+            trace_rows.append((
+                k / fps,
+                float(peak_use.max()),
+                int((peak_use > 1.0).sum()),
+                int(np.argmax(peak_use)),
+                float(np.abs(d.qpos[qadr] - ref_q[t]).max()),
+                float(np.abs(d.qvel[dadr]).max()),
+                joint_names[int(np.argmax(np.abs(d.qvel[dadr])))],
+                float(np.abs(dq - ref_dq[t]).max()),
+            ))
 
         w, x, y, z = d.qpos[3:7]
         tilts.append(float(np.degrees(np.arccos(np.clip(1 - 2 * (x * x + y * y), -1, 1)))))
@@ -235,6 +253,15 @@ def main() -> None:
         lines.append(f"  {i/fps:5.2f}s  tilt {tilts[i]:5.1f} deg  z {heights[i]:.3f}")
     report = "\n".join(lines)
     print(report)
+    if args.trace:
+        import csv
+        pathlib.Path(args.trace).parent.mkdir(parents=True, exist_ok=True)
+        with open(args.trace, "w", newline="", encoding="utf-8") as fh:
+            w_ = csv.writer(fh)
+            w_.writerow(["t", "peak_torque_frac", "n_saturated", "worst_joint", "max_pos_err", "max_joint_vel", "fastest_joint", "max_vel_err"])
+            w_.writerows(trace_rows)
+        print(f"wrote {args.trace}")
+
     if args.report:
         pathlib.Path(args.report).write_text(report + "\n", encoding="utf-8")
 
