@@ -24,3 +24,5 @@ desktop.ini
 # Secrets
 .env
 wandb/
+
+.venv-mjwin/
