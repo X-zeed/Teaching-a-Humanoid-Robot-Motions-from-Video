@@ -13,6 +13,8 @@ every script derives its paths from it.
 | **G1 - Train Policy** | asks for the motion name and robot count, then trains. Resumes from the newest checkpoint and restarts itself if the machine dies. |
 | **G1 - Stop Training** | stops the watchdog and Isaac Sim. Checkpoints are kept. |
 | **G1 - Play Policy** | opens Isaac Sim and plays the newest trained policy under full physics. |
+| **G1 - Train (record video)** | trains headless, but renders a clip every 2000 iterations and uploads it to the W&B run, so the robot can be watched from a browser. |
+| **G1 - Train (watch live)** | opens Isaac Sim's window on 64 environments and trains in view. Drawing every robot each frame makes this several times slower - it is for looking, not for producing a policy. |
 
 Stages 1-3 (video to motion file) still need a terminal - they run in WSL and only happen once per
 new clip. Stages 4-5 are the loop you repeat, and those are the icons above.

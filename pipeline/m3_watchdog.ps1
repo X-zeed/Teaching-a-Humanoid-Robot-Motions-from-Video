@@ -23,7 +23,15 @@ param(
     [int]$StartGrace    = 300,   # seconds to allow Isaac Sim to boot before judging it dead
     [string]$Entity     = "billwachi2550-",
     [string]$Org        = "billwachi2550--org",
-    [string]$Project    = "g1-video2motion"
+    [string]$Project    = "g1-video2motion",
+    # Record a clip every -VideoInterval iterations and upload it to W&B, so the robot can be
+    # watched from a browser while the run stays headless. Rendering costs a few seconds per clip.
+    [switch]$Video,
+    [int]$VideoInterval = 2000,
+    [int]$VideoLength   = 300,
+    # Open Isaac Sim's own window and watch every environment live. This renders all -NumEnvs robots
+    # each frame and makes training several times slower; use a small -NumEnvs with it.
+    [switch]$ShowWindow
 )
 
 $ErrorActionPreference = "Stop"
@@ -67,10 +75,16 @@ function Start-Run([string]$tag) {
         "no checkpoint found - starting fresh"
     }
 
+    # Isaac Sim renders nothing unless asked. --headless is the fast path and the default; a window
+    # draws every environment each frame, and recording draws one of them every -VideoInterval.
+    $displayFlag = if ($ShowWindow) { "" } else { "--headless" }
+    $videoFlags  = if ($Video) { "--video --video_interval $VideoInterval --video_length $VideoLength " } else { "" }
+    if ($Video -and -not $ShowWindow) { $displayFlag = "--headless --enable_cameras" }
+
     $inner = "set WANDB_ENTITY=$Entity&& C:\isaacsim\python.bat scripts\rsl_rl\train.py " +
              "--task=$Task " +
              "--registry_name $Org/wandb-registry-motions/$Motion " +
-             "--num_envs $NumEnvs --headless --logger wandb " +
+             "--num_envs $NumEnvs $displayFlag --logger wandb " + $videoFlags +
              "--log_project_name $Project --run_name $tag$resume > `"$log`" 2>&1"
 
     $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
