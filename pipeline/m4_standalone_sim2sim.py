@@ -68,6 +68,10 @@ def main() -> None:
     ap.add_argument("--video", default="")
     ap.add_argument("--seconds", type=float, default=11.0)
     ap.add_argument("--report", default="")
+    ap.add_argument("--floor-friction", type=float, default=None,
+                    help="Override the foot-floor friction, to test whether the fall is a slip.")
+    ap.add_argument("--floor-solref", default="",
+                    help="Override the foot-floor solref as \"time damping\", to test contact softness.")
     ap.add_argument("--trace", default="",
                     help="Write a per-step csv of torque use and tracking error, for diagnosing a fall.")
     ap.add_argument("--live", action="store_true",
@@ -100,6 +104,13 @@ def main() -> None:
     fps = int(motion["fps"][0])
 
     m = mujoco.MjModel.from_xml_path(args.model)
+    if args.floor_friction is not None:
+        m.pair_friction[:, :2] = args.floor_friction
+        print(f"foot-floor friction forced to {args.floor_friction}")
+    if args.floor_solref:
+        m.pair_solref[:] = [float(x) for x in args.floor_solref.split()]
+        print(f"foot-floor solref forced to {args.floor_solref}")
+
     d = mujoco.MjData(m)
     mujoco.mj_resetData(m, d)
 
