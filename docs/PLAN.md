@@ -369,6 +369,36 @@ confirm. **Root cause is unresolved**; the response is to make a crash cheap rat
 
 To survive a reboot as well, register the watchdog as a scheduled task at logon.
 
+## Why the policy falls in MuJoCo (investigated 2026-09-16 to 09-18)
+
+The policy tracks MOVE2 well in Isaac Sim and falls in MuJoCo between 2.4 s and 3.0 s, every time.
+Five hypotheses, each with the measurement that settled it, in the order they were tested.
+
+| Hypothesis | Measurement | Result |
+| --- | --- | --- |
+| Not trained long enough | sim2sim at 7k, 12k, 20.3k of the WSE run | ruled out - reward rose 22.6 -> 32.7, the fall did not move |
+| The ankle has no torque left | `eval_headroom.py` on WSE 20.3k | **true but not the cause** - left_ankle_pitch at 100% of 50 Nm inside Isaac, where the robot stays up |
+| ...so give it margin | retrained as A40 with a 40 Nm ankle, 20.1k iterations | fix worked, fall did not - peak use 80% of 40 Nm (32 Nm of the real 50), and the weak point moved from the ankle to the knee |
+| The reference is not physically doable | `check_feasibility.py` | ruled out - every joint inside its limit, feet never above 3.7 cm, and through the fall the motion asks 0.36 friction against the 0.7 a floor gives, CoM 3 cm inside the feet |
+| The foot slips, or the ground is wrong | `--floor-friction` 0.3/0.8/5.0, `--floor-solref` 0.002/0.005/0.02 | ruled out - all six fall between 2.5 s and 3.0 s, and a **grippier** floor is worse, which is the opposite of a slip |
+
+What is left: the policy tracks the motion and does not balance. In training a push is 0.5 m/s every
+1-3 s, which the tracking reward absorbs on its own, so recovery is never worth learning - and then
+a simulator whose contact resolves differently knocks it over. The `PUSH` run doubles the push and
+lands one every 0.6-2.0 s, with wider actuator gains and a wider reset pose, so that staying upright
+has to be a skill of its own. The 40 Nm ankle stays: hardware wants that margin regardless.
+
+**Two ways this investigation produced confident wrong answers, both worth remembering.**
+
+The npz stores joints in the training order, which shares 2 of 29 positions with the MJCF's own
+order. Read positionally it reported the ankle roll commanded to 86 deg against a 15 deg limit, and
+the CoM outside the stance foot in 96% of single-support frames - both scrambled joints, neither
+real. Take the order from the exported policy's `joint_names` metadata, never from the model.
+
+A second difference of a 50 Hz capture turns one jittery frame into an acceleration of thousands of
+g: the same instant that read as needing friction 4.04 asks for 0.24 once smoothed over 100 ms.
+Anything computed from a reference's acceleration needs smoothing before it means anything.
+
 ## Risks / open questions
 - SMPL-X body model download requires a registered account (manual step for Bill).
 - BeyondMimic on Isaac Lab 2.2.1 / Windows is unproven. Fallback: **mjlab** (BeyondMimic on MuJoCo-Warp).
