@@ -68,6 +68,12 @@ def main() -> None:
     ap.add_argument("--video", default="")
     ap.add_argument("--seconds", type=float, default=11.0)
     ap.add_argument("--report", default="")
+    ap.add_argument("--time-scale", type=float, default=1.0,
+                    help="Play the reference this much slower (0.5 = half speed), to separate a pose "
+                         "the robot cannot hold from a transition it cannot keep up with.")
+    ap.add_argument("--freeze-frame", type=int, default=None,
+                    help="Hold the reference at this frame for the whole run: the robot is asked to "
+                         "stand still in a pose it already knows, which tests balance alone.")
     ap.add_argument("--floor-friction", type=float, default=None,
                     help="Override the foot-floor friction, to test whether the fall is a slip.")
     ap.add_argument("--floor-solref", default="",
@@ -138,10 +144,13 @@ def main() -> None:
     if anchor_bid < 0:
         raise SystemExit(f"anchor body {anchor_body} not in the model")
 
-    # Start the robot at the motion's first frame, which is where training always resets it.
-    d.qpos[qadr] = ref_q[0]
-    d.qpos[2] = float(motion["body_pos_w"][0, 0, 2])
-    d.qpos[3:7] = motion["body_quat_w"][0, 0]
+    # Start the robot at the motion's first frame, which is where training always resets it - or at
+    # the held frame, so that freezing tests whether a pose can be held rather than whether the robot
+    # can snap into it from somewhere else.
+    start = args.freeze_frame if args.freeze_frame is not None else 0
+    d.qpos[qadr] = ref_q[start]
+    d.qpos[2] = float(motion["body_pos_w"][start, 0, 2])
+    d.qpos[3:7] = motion["body_quat_w"][start, 0]
     mujoco.mj_forward(m, d)
 
     ctrl_dt = 1.0 / fps
@@ -172,8 +181,19 @@ def main() -> None:
     trace_rows = []
     wall_start = time.time()
 
+    if args.freeze_frame is not None:
+        # A held pose has no reference velocity; leaving the recorded one in would ask the robot to
+        # keep moving while its target never advances.
+        ref_q = np.repeat(ref_q[args.freeze_frame:args.freeze_frame + 1], len(ref_q), axis=0)
+        ref_dq = np.zeros_like(ref_dq)
+        ref_body_quat = np.repeat(
+            ref_body_quat[args.freeze_frame:args.freeze_frame + 1], len(ref_body_quat), axis=0)
+        print(f"reference frozen at frame {args.freeze_frame} ({args.freeze_frame/fps:.2f}s)")
+
     for k in range(total):
-        t = min(k, len(ref_q) - 1)
+        # Slowing the reference stretches the index and scales the reference velocities with it: at
+        # half speed every joint is asked to move at half the rate, which is what "slower" means.
+        t = min(int(k * args.time_scale), len(ref_q) - 1)
 
         q = d.qpos[qadr].copy()
         dq = d.qvel[dadr].copy()
@@ -190,7 +210,7 @@ def main() -> None:
         base_ang_vel = d.qvel[3:6].copy()
 
         obs = np.concatenate([
-            ref_q[t], ref_dq[t],          # command (58)
+            ref_q[t], ref_dq[t] * args.time_scale,   # command (58)
             anchor_ori_b,                 # 6
             base_ang_vel,                 # 3
             q - default_q,                # joint_pos, relative (29)
