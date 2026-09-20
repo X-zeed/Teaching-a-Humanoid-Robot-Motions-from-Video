@@ -1,0 +1,94 @@
+"""Settings for MuJoCo Warp training, and the metadata reader the environment and checks share.
+
+Everything the policy needs to agree with the robot - joint order, PD gains, action scale, the
+anchor body - lives in the exported ONNX rather than in this file, because that is the copy the
+sim2sim harness and the deployed controller already read. Reading it from anywhere else is how the
+two drift apart.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import onnxruntime as ort
+
+
+def read_metadata(policy_path: str) -> dict:
+    raw = ort.InferenceSession(policy_path).get_modelmeta().custom_metadata_map
+
+    def arr(key: str) -> np.ndarray:
+        # The exporter writes these comma-separated. Parsing them as whitespace-separated silently
+        # yields one value, which then broadcasts and quietly ruins every torque.
+        text = raw[key].strip().strip("[]")
+        return np.array([float(x) for x in text.replace(",", " ").split()], dtype=np.float32)
+
+    names = [s.strip() for s in raw["joint_names"].strip("[]").split(",")]
+    meta = {
+        "joint_names": names,
+        "default_joint_pos": arr("default_joint_pos"),
+        "joint_stiffness": arr("joint_stiffness"),
+        "joint_damping": arr("joint_damping"),
+        "action_scale": arr("action_scale"),
+        "anchor_body_name": raw["anchor_body_name"].strip(),
+        "body_names": [s.strip() for s in raw["body_names"].strip("[]").split(",")],
+    }
+    for key in ("default_joint_pos", "joint_stiffness", "joint_damping", "action_scale"):
+        if len(meta[key]) != len(names):
+            raise SystemExit(f"{key}: {len(meta[key])} values for {len(names)} joints")
+    return meta
+
+
+@dataclass
+class EnvCfg:
+    model_path: str
+    motion_path: str
+    metadata: dict
+    anchor_body: str
+    anchor_index: int
+
+    num_envs: int = 4096
+    control_dt: float = 0.02          # 50 Hz, as Isaac ran it
+    episode_length_s: float = 10.0
+    njmax: int = 256
+
+    # 10 and 8 reproduce the authored 100/50 to within 0.2 deg of tilt over the fall, at more than
+    # twice the throughput; 4 and 4 does not.
+    solver_iterations: int = 10
+    ls_iterations: int = 8
+
+    action_clip: float = 100.0
+    random_start: bool = True
+    reset_joint_noise: float = 0.05
+
+    # Termination. A policy that has already lost the motion is spending samples on nothing.
+    min_height: float = 0.5
+    min_upright: float = 0.6
+    max_joint_error: float = 1.5
+
+    w_joint_pos: float = 1.0
+    s_joint_pos: float = 0.25
+    w_joint_vel: float = 0.5
+    s_joint_vel: float = 50.0
+    w_anchor_ori: float = 0.5
+    s_anchor_ori: float = 0.1
+    w_height: float = 0.3
+    s_height: float = 0.05
+    w_action_rate: float = -0.1
+
+
+def build_cfg(policy: str, motion: str, model: str, num_envs: int = 4096) -> EnvCfg:
+    meta = read_metadata(policy)
+    anchor = meta["anchor_body_name"]
+    try:
+        anchor_index = meta["body_names"].index(anchor)
+    except ValueError:
+        raise SystemExit(f"anchor body {anchor} is not in the policy's body_names")
+    return EnvCfg(
+        model_path=model,
+        motion_path=motion,
+        metadata=meta,
+        anchor_body=anchor,
+        anchor_index=anchor_index,
+        num_envs=num_envs,
+    )
