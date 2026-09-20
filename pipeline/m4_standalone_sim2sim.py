@@ -74,6 +74,10 @@ def main() -> None:
     ap.add_argument("--freeze-frame", type=int, default=None,
                     help="Hold the reference at this frame for the whole run: the robot is asked to "
                          "stand still in a pose it already knows, which tests balance alone.")
+    ap.add_argument("--solver-iterations", type=int, default=None,
+                    help="Override the constraint solver's iteration count, to check that a setting "
+                         "fast enough for MJX still produces the same physics.")
+    ap.add_argument("--ls-iterations", type=int, default=None)
     ap.add_argument("--floor-friction", type=float, default=None,
                     help="Override the foot-floor friction, to test whether the fall is a slip.")
     ap.add_argument("--floor-solref", default="",
@@ -110,6 +114,11 @@ def main() -> None:
     fps = int(motion["fps"][0])
 
     m = mujoco.MjModel.from_xml_path(args.model)
+    if args.solver_iterations is not None:
+        m.opt.iterations = args.solver_iterations
+        print(f"solver iterations forced to {args.solver_iterations}")
+    if args.ls_iterations is not None:
+        m.opt.ls_iterations = args.ls_iterations
     if args.floor_friction is not None:
         m.pair_friction[:, :2] = args.floor_friction
         print(f"foot-floor friction forced to {args.floor_friction}")
