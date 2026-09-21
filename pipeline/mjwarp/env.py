@@ -122,7 +122,50 @@ class MotionTrackingEnv:
         self.phase = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self.extras: dict = {"observations": {}}
 
+        # A command reaches the G1's motors a control step or two after the policy decides on it.
+        # Without this the policy is free to learn a reaction faster than the robot can execute,
+        # which on hardware turns into oscillation rather than balance.
+        self.delay_buf = torch.zeros(cfg.action_delay_steps + 1, self.num_envs,
+                                     self.num_actions, device=self.device)
+        self.delay_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self.joint_offset = torch.zeros(self.num_envs, self.n_joints, device=self.device)
+        self.push_countdown = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+
+        self._randomize_model()
         self.reset()
+
+    def _randomize_model(self) -> None:
+        """Spread the model's physical constants across the worlds, once, at startup.
+
+        These are startup-mode events in the Isaac config for the same reason: a robot's mass and
+        friction do not change mid-episode, and re-drawing them every reset would teach the policy
+        that the ground can change underfoot.
+        """
+        c = self.cfg
+        n = self.num_envs
+        rng = np.random.default_rng(0)
+
+        def widen(field, low, high):
+            base = np.repeat(getattr(self.wm, field).numpy(), n, axis=0)
+            scale = rng.uniform(low, high, size=(n, 1)).astype(np.float32)
+            setattr(self.wm, field, wp.array(base * scale, dtype=getattr(self.wm, field).dtype))
+
+        # A contact pair carries five friction coefficients; only the first two are the sliding
+        # friction the foot needs. Scaling all five would also be scaling torsional and rolling
+        # friction, which is not what a different floor means.
+        fr = np.repeat(self.wm.pair_friction.numpy(), n, axis=0)
+        fr[:, :, :2] *= rng.uniform(*c.friction_range, size=(n, 1, 1)).astype(np.float32)
+        self.wm.pair_friction = wp.array(fr, dtype=self.wm.pair_friction.dtype)
+
+        widen("body_mass", *c.mass_scale_range)
+
+        gear = np.repeat(self.wm.dof_frictionloss.numpy(), n, axis=0)
+        gear[:] = gear + rng.uniform(*c.gear_friction_range, size=(n, 1)).astype(np.float32)
+        self.wm.dof_frictionloss = wp.array(gear, dtype=self.wm.dof_frictionloss.dtype)
+
+        # The PD gains live on our side of the loop, not in the model, so scale them here.
+        self.gain_scale = torch.as_tensor(
+            rng.uniform(*c.gain_scale_range, size=(n, 1)).astype(np.float32), device=self.device)
 
     # ------------------------------------------------------------- observations and rewards
 
@@ -139,6 +182,17 @@ class MotionTrackingEnv:
         # MuJoCo already reports a free joint's angular velocity in the body frame, which is what
         # Isaac Lab's base_ang_vel is; rotating it again would double-apply the transform.
         base_ang_vel = self.qvel[:, 3:6]
+
+        c = self.cfg
+        if c.obs_noise_ang_vel > 0:
+            # The robot reads its own state through an IMU and encoders, never exactly. The joint
+            # offset is per-episode rather than per-step: a miscalibrated zero is a constant lie,
+            # not noise, and a policy that leans on its joint angles has to survive one.
+            base_ang_vel = base_ang_vel + torch.empty_like(base_ang_vel).uniform_(
+                -c.obs_noise_ang_vel, c.obs_noise_ang_vel)
+            q = q + self.joint_offset + torch.empty_like(q).uniform_(
+                -c.obs_noise_joint_pos, c.obs_noise_joint_pos)
+            dq = dq + torch.empty_like(dq).uniform_(-c.obs_noise_joint_vel, c.obs_noise_joint_vel)
 
         return torch.cat([
             self.ref_q[t], self.ref_dq[t],
@@ -214,15 +268,53 @@ class MotionTrackingEnv:
         self.qvel[idx] = 0.0
         self.actions[idx] = 0.0
         self.episode_length_buf[idx] = 0
+        self.delay_buf[:, idx] = 0.0
+        if c.action_delay_steps > 0:
+            self.delay_steps[idx] = torch.randint(0, c.action_delay_steps + 1, (idx.numel(),),
+                                                  device=self.device)
+        if c.joint_zero_offset > 0:
+            self.joint_offset[idx] = torch.empty(idx.numel(), self.n_joints,
+                                                 device=self.device).uniform_(
+                -c.joint_zero_offset, c.joint_zero_offset)
+        self._arm_push(idx)
+
+    def _arm_push(self, idx: torch.Tensor) -> None:
+        lo, hi = self.cfg.push_interval_s
+        self.push_countdown[idx] = torch.randint(int(lo / self.dt), int(hi / self.dt) + 1,
+                                                 (idx.numel(),), device=self.device)
 
     def step(self, actions: torch.Tensor):
+        c = self.cfg
         self._prev_actions = self.actions
-        self.actions = actions.clamp(-self.cfg.action_clip, self.cfg.action_clip)
-        target = self.default_q + self.action_scale * self.actions
+        self.actions = actions.clamp(-c.action_clip, c.action_clip)
+
+        # The policy's own last action stays in the observation; what reaches the motors is the one
+        # from a step or two ago, per environment.
+        if c.action_delay_steps > 0:
+            self.delay_buf = torch.roll(self.delay_buf, 1, dims=0)
+            self.delay_buf[0] = self.actions
+            applied = self.delay_buf.gather(
+                0, self.delay_steps.view(1, -1, 1).expand(1, self.num_envs, self.num_actions)
+            ).squeeze(0)
+        else:
+            applied = self.actions
+
+        target = self.default_q + self.action_scale * applied
+        kp = self.stiffness * self.gain_scale
+        kd = self.damping * self.gain_scale
+
+        # A shove every second or two, so that staying upright is a skill and not a by-product of
+        # nothing ever going wrong.
+        self.push_countdown -= 1
+        pushed = (self.push_countdown <= 0).nonzero(as_tuple=False).flatten()
+        if pushed.numel() and c.push_velocity > 0:
+            kick = torch.empty(pushed.numel(), 3, device=self.device).uniform_(
+                -c.push_velocity, c.push_velocity)
+            self.qvel[pushed, 0:3] += kick
+            self._arm_push(pushed)
 
         for _ in range(self.substeps):
-            tau = (self.stiffness * (target - self.qpos[:, self.qadr])
-                   - self.damping * self.qvel[:, self.dadr])
+            tau = kp * (target - self.qpos[:, self.qadr]) - kd * self.qvel[:, self.dadr]
             self.qfrc[:, self.dadr] = tau.clamp(-self.tau_limit, self.tau_limit)
             mjwarp.step(self.wm, self.wd)
 

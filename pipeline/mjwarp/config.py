@@ -66,6 +66,22 @@ class EnvCfg:
     min_upright: float = 0.6
     max_joint_error: float = 1.5
 
+    # Hardware realism. MuJoCo resolves contact much as the robot does, but it answers instantly,
+    # reads its sensors exactly, and knows every joint's true zero - none of which the G1 does. These
+    # are the differences that remain between this simulator and the machine, and unlike the gap
+    # between two engines they really are parameters, so randomizing them is the right tool.
+    action_delay_steps: int = 2       # command latency, resampled per episode, 0 to this many
+    obs_noise_ang_vel: float = 0.2    # rad/s on the IMU's angular velocity
+    obs_noise_joint_pos: float = 0.01
+    obs_noise_joint_vel: float = 0.5
+    joint_zero_offset: float = 0.02   # a joint's calibrated zero is not its true zero
+    friction_range: tuple = (0.4, 1.4)
+    mass_scale_range: tuple = (0.9, 1.1)
+    gain_scale_range: tuple = (0.8, 1.2)
+    gear_friction_range: tuple = (0.0, 0.3)
+    push_interval_s: tuple = (0.6, 2.0)
+    push_velocity: float = 1.0
+
     w_joint_pos: float = 1.0
     s_joint_pos: float = 0.25
     w_joint_vel: float = 0.5

@@ -66,8 +66,21 @@ def main() -> None:
 
     meta = read_metadata(args.policy)
     cfg = build_cfg(args.policy, args.motion, args.model, num_envs=len(args.frames))
+    # Compare the deterministic path. Sensor noise and a randomized calibration are exactly what
+    # makes the trained observation differ from the deployed one on purpose; what has to match is
+    # the arithmetic underneath them.
     cfg.random_start = False
     cfg.reset_joint_noise = 0.0
+    cfg.obs_noise_ang_vel = 0.0
+    cfg.obs_noise_joint_pos = 0.0
+    cfg.obs_noise_joint_vel = 0.0
+    cfg.joint_zero_offset = 0.0
+    cfg.action_delay_steps = 0
+    cfg.push_velocity = 0.0
+    cfg.friction_range = (1.0, 1.0)
+    cfg.mass_scale_range = (1.0, 1.0)
+    cfg.gain_scale_range = (1.0, 1.0)
+    cfg.gear_friction_range = (0.0, 0.0)
     env = MotionTrackingEnv(cfg)
 
     motion = np.load(args.motion)
