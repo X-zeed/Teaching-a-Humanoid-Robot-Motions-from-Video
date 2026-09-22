@@ -86,8 +86,12 @@ class EnvCfg:
     # Weights and widths from BeyondMimic's RewardsCfg, which tracked the motion closely in Isaac.
     # The first pass here used five terms of my own and none of them said where the body should be,
     # so the robot drifted up to 112 cm while scoring well.
-    w_anchor_pos: float = 0.5
-    s_anchor_pos: float = 0.3
+    # Tripled and tightened from BeyondMimic's 0.5 at 0.3. Isaac reached 10.7 cm of drift with
+    # those values; this environment shoves the robot every 0.6 to 2.0 s, which teaches it that
+    # being displaced is survivable, and it ends the clip 53 cm from where the motion stands. The
+    # position term has to outweigh that lesson.
+    w_anchor_pos: float = 1.5
+    s_anchor_pos: float = 0.2
     w_anchor_ori: float = 0.5
     s_anchor_ori: float = 0.4
     w_body_pos: float = 1.0
