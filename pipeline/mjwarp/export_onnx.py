@@ -22,20 +22,26 @@ import onnx
 import onnxruntime as ort
 import torch
 
-from config import read_metadata
+from config import npz_body_indices, read_metadata
 
 
 class PolicyWithMotion(torch.nn.Module):
     """The actor, its observation normaliser folded in, and the reference motion it was trained on."""
 
-    def __init__(self, actor, mean, std, motion):
+    def __init__(self, actor, mean, std, motion, rows):
         super().__init__()
         self.actor = actor
         self.register_buffer("obs_mean", mean)
         self.register_buffer("obs_std", std)
-        for k in ("joint_pos", "joint_vel", "body_pos_w", "body_quat_w",
-                  "body_lin_vel_w", "body_ang_vel_w"):
+        for k in ("joint_pos", "joint_vel"):
             self.register_buffer(k, torch.as_tensor(np.asarray(motion[k], dtype=np.float32)))
+        # Only the tracked bodies, in the metadata's order. The npz holds all 30 in Isaac Lab's
+        # order; embedding those makes the file disagree with its own body_names, and everything
+        # downstream indexes it by that list - the harness read row 7 of 30 and drove the policy
+        # against a different link, so a run that tracked the motion in training fell in every test.
+        for k in ("body_pos_w", "body_quat_w", "body_lin_vel_w", "body_ang_vel_w"):
+            full = np.asarray(motion[k], dtype=np.float32)
+            self.register_buffer(k, torch.as_tensor(full[:, rows]))
         self.n_frames = int(self.joint_pos.shape[0])
 
     def forward(self, obs: torch.Tensor, time_step: torch.Tensor):
@@ -88,7 +94,10 @@ def main() -> None:
           f"{std.min():.3f}..{std.max():.3f}")
 
     motion = np.load(args.motion)
-    model = PolicyWithMotion(policy.actor, mean, std, motion).eval()
+    rows = npz_body_indices(args.source_policy, args.motion)
+    if len(rows) != len(meta["body_names"]):
+        raise SystemExit(f"{len(rows)} npz rows for {len(meta['body_names'])} tracked bodies")
+    model = PolicyWithMotion(policy.actor, mean, std, motion, rows).eval()
 
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -121,6 +130,11 @@ def main() -> None:
     print(f"exported action matches the checkpoint to {np.abs(got[0] - want).max():.2e}")
     ref_err = np.abs(got[1] - motion["joint_pos"][100]).max()
     print(f"embedded motion matches the npz to {ref_err:.2e}")
+    anchor_slot = meta["body_names"].index(meta["anchor_body_name"])
+    quat = got[[o.name for o in sess.get_outputs()].index("body_quat_w")][0]
+    anchor_err = np.abs(quat[anchor_slot] - motion["body_quat_w"][100, rows[anchor_slot]]).max()
+    print(f"embedded anchor is {meta['anchor_body_name']} (npz row {rows[anchor_slot]}), "
+          f"matches to {anchor_err:.2e}")
     print(f"wrote {out}")
 
 

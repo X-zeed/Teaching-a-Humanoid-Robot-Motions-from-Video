@@ -16,6 +16,9 @@ set -u
 RUN_NAME="${1:-MW2}"
 MAX_ITER="${2:-6000}"
 NUM_ENVS="${3:-8192}"
+# Used only when this run has no checkpoint of its own yet. Without it the first crash-free start
+# would begin from random weights and quietly discard the warm start the run was launched for.
+INIT_CKPT="${4:-}"
 
 REPO=/mnt/c/Bill/Project/g1-video2motion
 CODE="$REPO/pipeline/mjwarp"
@@ -45,6 +48,9 @@ while true; do
         fi
         resume="--resume-from $ckpt"
         echo "$(date '+%F %T') attempt $attempt: resuming from $ckpt"
+    elif [ -n "$INIT_CKPT" ]; then
+        resume="--resume-from $INIT_CKPT"
+        echo "$(date '+%F %T') attempt $attempt: starting from $INIT_CKPT"
     else
         echo "$(date '+%F %T') attempt $attempt: no checkpoint, starting fresh"
     fi
