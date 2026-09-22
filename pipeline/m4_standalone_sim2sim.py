@@ -112,6 +112,7 @@ def main() -> None:
     default_q = arr("default_joint_pos")
     action_scale = arr("action_scale")
     anchor_body = meta["anchor_body_name"].strip()
+    body_names = [s.strip() for s in meta["body_names"].strip("[]").split(",")]
 
     motion = np.load(args.motion)
     ref_q = motion["joint_pos"]          # (T, 29) in the same joint order
@@ -154,7 +155,13 @@ def main() -> None:
         if hi > 0:
             tau_limit[i] = hi
 
-    anchor_idx = 7  # torso_link, per the metadata's body_names order
+    # The npz stores 30 bodies in Isaac Lab's ordering; the metadata lists the 14 that are tracked,
+    # in a different one. Indexing the npz with the metadata's position silently reads a different
+    # link - torso_link is 7 in the metadata and 9 in the npz - so take the anchor's reference pose
+    # from the policy's own embedded motion instead, which is the copy the controller reads too.
+    anchor_idx = body_names.index(anchor_body)
+    onnx_out_names = [o.name for o in sess.get_outputs()]
+    quat_out = onnx_out_names.index("body_quat_w")
     anchor_bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, anchor_body)
     if anchor_bid < 0:
         raise SystemExit(f"anchor body {anchor_body} not in the model")
@@ -221,7 +228,9 @@ def main() -> None:
         # The reference anchor's orientation expressed in the ROBOT's anchor frame (torso_link),
         # matching motion_anchor_ori_b's subtract_frame_transforms - not the pelvis.
         robot_anchor_q = d.xquat[anchor_bid].copy()
-        rel = quat_mul(quat_conj(robot_anchor_q), ref_body_quat[t, anchor_idx])
+        embedded = sess.run(None, {"obs": np.zeros((1, 154), np.float32),
+                                   "time_step": np.array([[t]], np.float32)})[quat_out][0]
+        rel = quat_mul(quat_conj(robot_anchor_q), embedded[anchor_idx])
         anchor_ori_b = sixd_from_quat(rel)
 
         # MuJoCo already reports a free joint's angular velocity in the body frame, which is what

@@ -40,6 +40,14 @@ def quat_mul(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     ], dim=-1)
 
 
+def quat_rotate_inverse(q: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    """Express v, given in world coordinates, in the frame q describes."""
+    w = q[..., :1]
+    xyz = q[..., 1:]
+    t = 2.0 * torch.cross(xyz, v, dim=-1)
+    return v - w * t + torch.cross(xyz, t, dim=-1)
+
+
 def sixd_from_quat(q: torch.Tensor) -> torch.Tensor:
     """The rotation matrix's first two columns, in the order Isaac Lab's 6D encoding uses.
 
@@ -98,6 +106,20 @@ class MotionTrackingEnv:
         self.motion_len = int(self.ref_q.shape[0])
         self.anchor_idx = cfg.anchor_index
 
+        # The npz's 14 tracked bodies, in its own order, mapped onto this model's body ids.
+        body_ids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n) for n in meta["body_names"]]
+        if min(body_ids) < 0:
+            absent = [n for n, b in zip(meta["body_names"], body_ids) if b < 0]
+            raise SystemExit(f"tracked bodies not in the model: {absent}")
+        if len(body_ids) != self.ref_body_pos.shape[1]:
+            raise SystemExit(f"{len(body_ids)} tracked bodies, motion has "
+                             f"{self.ref_body_pos.shape[1]}")
+        self.body_ids = torch.tensor(body_ids, device=self.device)
+        self.n_bodies = len(body_ids)
+
+        self.jnt_lo = t([m.jnt_range[j][0] for j in jid])
+        self.jnt_hi = t([m.jnt_range[j][1] for j in jid])
+
         self.num_actions = self.n_joints
         self.num_obs = 2 * self.n_joints + 6 + 3 + 3 * self.n_joints
         self.max_episode_length = int(round(cfg.episode_length_s / self.dt))
@@ -114,6 +136,7 @@ class MotionTrackingEnv:
         self.qpos = wp.to_torch(self.wd.qpos)
         self.qvel = wp.to_torch(self.wd.qvel)
         self.xquat = wp.to_torch(self.wd.xquat)
+        self.xpos = wp.to_torch(self.wd.xpos)
         self.qfrc = wp.to_torch(self.wd.qfrc_applied)
 
         self.actions = torch.zeros(self.num_envs, self.num_actions, device=self.device)
@@ -204,21 +227,54 @@ class MotionTrackingEnv:
         ], dim=-1)
 
     def _rewards(self):
+        """BeyondMimic's terms, because a shorter list produced a robot that stayed up and wandered.
+
+        The first version of this rewarded joint angles and height and nothing else, which leaves the
+        robot free to drift: it ended the clip up to 112 cm from where the reference stood, with the
+        waist 22.7 deg off, while scoring well. What it was never asked for was where its body parts
+        are. These are the terms and weights the Isaac runs used, which tracked the motion closely -
+        their problem was never fidelity.
+        """
         t = self.phase.clamp(max=self.motion_len - 1)
         c = self.cfg
+
+        rob_anchor_p = self.xpos[:, self.anchor_bid]
+        rob_anchor_q = self.xquat[:, self.anchor_bid]
+        ref_anchor_p = self.ref_body_pos[t, self.anchor_idx]
+        ref_anchor_q = self.ref_body_quat[t, self.anchor_idx]
+
+        anchor_pos_err = (rob_anchor_p - ref_anchor_p).square().sum(dim=-1)
+        anchor_ori_err = 1.0 - (rob_anchor_q * ref_anchor_q).sum(-1).abs().clamp(max=1.0)
+
+        # Every tracked body, expressed in its own anchor's frame, so the comparison is about the
+        # shape of the pose rather than where the robot happens to be standing.
+        rob_rel = quat_rotate_inverse(rob_anchor_q.unsqueeze(1).expand(-1, self.n_bodies, -1),
+                                      self.xpos[:, self.body_ids] - rob_anchor_p.unsqueeze(1))
+        ref_rel = quat_rotate_inverse(ref_anchor_q.unsqueeze(1).expand(-1, self.n_bodies, -1),
+                                      self.ref_body_pos[t] - ref_anchor_p.unsqueeze(1))
+        body_pos_err = (rob_rel - ref_rel).square().sum(dim=-1).mean(dim=-1)
+
+        body_ori_err = (1.0 - (self.xquat[:, self.body_ids]
+                               * self.ref_body_quat[t]).sum(-1).abs().clamp(max=1.0)).mean(dim=-1)
+
         q_err = (self.qpos[:, self.qadr] - self.ref_q[t]).square().mean(dim=-1)
         dq_err = (self.qvel[:, self.dadr] - self.ref_dq[t]).square().mean(dim=-1)
-        ori_err = 1.0 - (self.xquat[:, self.anchor_bid]
-                         * self.ref_body_quat[t, self.anchor_idx]).sum(-1).abs().clamp(max=1.0)
-        height_err = (self.qpos[:, 2] - self.ref_body_pos[t, 0, 2]).abs()
         action_rate = (self.actions - self._prev_actions).square().mean(dim=-1)
 
+        # A joint driven into its stop is a joint the hardware will grind against.
+        over = (self.qpos[:, self.qadr] - self.jnt_hi).clamp(min=0) + \
+               (self.jnt_lo - self.qpos[:, self.qadr]).clamp(min=0)
+        limit = over.sum(dim=-1)
+
         terms = {
+            "anchor_pos": c.w_anchor_pos * torch.exp(-anchor_pos_err / c.s_anchor_pos**2),
+            "anchor_ori": c.w_anchor_ori * torch.exp(-anchor_ori_err / c.s_anchor_ori),
+            "body_pos": c.w_body_pos * torch.exp(-body_pos_err / c.s_body_pos**2),
+            "body_ori": c.w_body_ori * torch.exp(-body_ori_err / c.s_body_ori),
             "joint_pos": c.w_joint_pos * torch.exp(-q_err / c.s_joint_pos),
             "joint_vel": c.w_joint_vel * torch.exp(-dq_err / c.s_joint_vel),
-            "anchor_ori": c.w_anchor_ori * torch.exp(-ori_err / c.s_anchor_ori),
-            "height": c.w_height * torch.exp(-height_err / c.s_height),
             "action_rate": c.w_action_rate * action_rate,
+            "joint_limit": c.w_joint_limit * limit,
         }
         total = torch.zeros(self.num_envs, device=self.device)
         for v in terms.values():

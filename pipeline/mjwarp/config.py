@@ -82,15 +82,25 @@ class EnvCfg:
     push_interval_s: tuple = (0.6, 2.0)
     push_velocity: float = 1.0
 
-    w_joint_pos: float = 1.0
-    s_joint_pos: float = 0.25
-    w_joint_vel: float = 0.5
-    s_joint_vel: float = 50.0
+    # Weights and widths from BeyondMimic's RewardsCfg, which tracked the motion closely in Isaac.
+    # The first pass here used five terms of my own and none of them said where the body should be,
+    # so the robot drifted up to 112 cm while scoring well.
+    w_anchor_pos: float = 0.5
+    s_anchor_pos: float = 0.3
     w_anchor_ori: float = 0.5
-    s_anchor_ori: float = 0.1
-    w_height: float = 0.3
-    s_height: float = 0.05
+    s_anchor_ori: float = 0.4
+    w_body_pos: float = 1.0
+    s_body_pos: float = 0.3
+    w_body_ori: float = 1.0
+    s_body_ori: float = 0.4
+    # Joint terms are not in BeyondMimic's list; kept small, they steady a policy that is otherwise
+    # shaped only by where its links end up.
+    w_joint_pos: float = 0.3
+    s_joint_pos: float = 0.25
+    w_joint_vel: float = 0.2
+    s_joint_vel: float = 50.0
     w_action_rate: float = -0.1
+    w_joint_limit: float = -10.0
 
 
 def build_cfg(policy: str, motion: str, model: str, num_envs: int = 4096) -> EnvCfg:
