@@ -46,6 +46,7 @@ class EnvCfg:
     metadata: dict
     anchor_body: str
     anchor_index: int
+    npz_body_indices: tuple = ()
 
     num_envs: int = 4096
     control_dt: float = 0.02          # 50 Hz, as Isaac ran it
@@ -103,18 +104,58 @@ class EnvCfg:
     w_joint_limit: float = -10.0
 
 
+def npz_body_indices(policy: str, motion_path: str) -> list[int]:
+    """Where each tracked body lives in the npz's 30-body arrays.
+
+    The npz is written in Isaac Lab's body order and the metadata lists the tracked bodies in its
+    own, and the two share almost no positions: torso_link is 7 in the metadata and 9 in the npz.
+    Using one index on the other array reads a different link entirely, which is what the sim2sim
+    harness did for five days - it told three working policies that their torso should be facing
+    somewhere it should not, and they were judged to have failed.
+
+    So do not guess. The exported policy embeds the reference poses of exactly the tracked bodies;
+    match them against the npz's rows and let the data say which index is which.
+    """
+    import numpy as np
+
+    npz = np.load(motion_path)
+    ref = npz["body_quat_w"]
+    sess = ort.InferenceSession(policy)
+    out_names = [o.name for o in sess.get_outputs()]
+    if "body_quat_w" not in out_names:
+        raise SystemExit("this policy does not embed the motion, so the mapping cannot be checked")
+    n_obs = sess.get_inputs()[0].shape[1]
+
+    indices: list[int] = []
+    frames = [0, 137, 271, 405]
+    embedded = [sess.run(None, {"obs": np.zeros((1, n_obs), np.float32),
+                                "time_step": np.array([[f]], np.float32)})[out_names.index("body_quat_w")][0]
+                for f in frames]
+    n_tracked = embedded[0].shape[0]
+    for k in range(n_tracked):
+        hits = [i for i in range(ref.shape[1])
+                if all(np.abs(ref[f, i] - e[k]).max() < 1e-5 for f, e in zip(frames, embedded))]
+        if len(hits) != 1:
+            raise SystemExit(f"tracked body {k} matches npz rows {hits}, expected exactly one")
+        indices.append(hits[0])
+    return indices
+
+
 def build_cfg(policy: str, motion: str, model: str, num_envs: int = 4096) -> EnvCfg:
     meta = read_metadata(policy)
     anchor = meta["anchor_body_name"]
     try:
-        anchor_index = meta["body_names"].index(anchor)
+        anchor_slot = meta["body_names"].index(anchor)
     except ValueError:
         raise SystemExit(f"anchor body {anchor} is not in the policy's body_names")
+    npz_idx = npz_body_indices(policy, motion)
+    anchor_index = npz_idx[anchor_slot]
     return EnvCfg(
         model_path=model,
         motion_path=motion,
         metadata=meta,
         anchor_body=anchor,
         anchor_index=anchor_index,
+        npz_body_indices=tuple(npz_idx),
         num_envs=num_envs,
     )

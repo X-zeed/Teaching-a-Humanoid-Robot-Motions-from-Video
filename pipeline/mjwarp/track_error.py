@@ -62,7 +62,12 @@ def main() -> None:
     dadr = np.array([m.jnt_dofadr[j] for j in jid])
     tau_limit = np.array([m.jnt_actfrcrange[j][1] if m.jnt_actfrcrange[j][1] > 0 else 1e9 for j in jid])
     anchor_bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, anchor)
-    anchor_idx = body_names.index(anchor)
+    # The anchor's reference pose comes from the policy's embedded motion, not from indexing the
+    # npz by the metadata's position: the npz is in Isaac Lab's body order and that index reads a
+    # different link. Three copies of this logic existed and each had to be fixed separately.
+    anchor_slot = body_names.index(anchor)
+    out_names = [o.name for o in sess.get_outputs()]
+    quat_out = out_names.index("body_quat_w")
 
     motion = np.load(args.motion)
     ref_q, ref_dq = motion["joint_pos"], motion["joint_vel"]
@@ -80,7 +85,9 @@ def main() -> None:
     for k in range(int(args.seconds * fps)):
         t = min(k, len(ref_q) - 1)
         q, dq = d.qpos[qadr].copy(), d.qvel[dadr].copy()
-        rel = quat_mul(quat_conj(d.xquat[anchor_bid]), ref_bq[t, anchor_idx])
+        embedded = sess.run(None, {"obs": np.zeros((1, len(names) * 3 + 67), np.float32),
+                                   "time_step": np.array([[t]], np.float32)})[quat_out][0]
+        rel = quat_mul(quat_conj(d.xquat[anchor_bid]), embedded[anchor_slot])
         R = np.zeros(9)
         mujoco.mju_quat2Mat(R, rel)
         obs = np.concatenate([ref_q[t], ref_dq[t], R.reshape(3, 3)[:, :2].reshape(-1),

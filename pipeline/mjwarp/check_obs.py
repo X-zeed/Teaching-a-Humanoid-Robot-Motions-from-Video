@@ -26,8 +26,14 @@ BLOCKS = [("command", 58), ("anchor_ori_b", 6), ("base_ang_vel", 3),
           ("joint_pos", 29), ("joint_vel", 29), ("actions", 29)]
 
 
-def harness_obs(m, d, meta, motion, t, actions, anchor_bid, qadr, dadr):
-    """The observation exactly as pipeline/m4_standalone_sim2sim.py builds it, in numpy."""
+def harness_obs(m, d, meta, ref_anchor_quat, motion, t, actions, anchor_bid, qadr, dadr):
+    """The observation exactly as pipeline/m4_standalone_sim2sim.py builds it, in numpy.
+
+    The anchor's reference orientation comes in as an argument, read from the policy's embedded
+    motion, because that is where the harness now gets it. Both used to index the npz by the
+    metadata's position, which is a different link, and this check passed at 1e-7 while both were
+    wrong - two implementations agreeing says nothing if they share the mistake.
+    """
     def qc(q):
         return np.array([q[0], -q[1], -q[2], -q[3]])
 
@@ -41,7 +47,7 @@ def harness_obs(m, d, meta, motion, t, actions, anchor_bid, qadr, dadr):
             w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
         ])
 
-    rel = qm(qc(d.xquat[anchor_bid]), motion["body_quat_w"][t, 7])
+    rel = qm(qc(d.xquat[anchor_bid]), ref_anchor_quat)
     R = np.zeros(9)
     mujoco.mju_quat2Mat(R, rel)
     anchor_ori_b = R.reshape(3, 3)[:, :2].reshape(-1)
@@ -112,13 +118,18 @@ def main() -> None:
     env_obs = env._compute_obs().detach().cpu().numpy()
 
     sess = ort.InferenceSession(args.policy)
+    out_names = [o.name for o in sess.get_outputs()]
+    quat_out = out_names.index("body_quat_w")
+    anchor_slot = meta["body_names"].index(meta["anchor_body_name"])
     ok = True
     for w, t in enumerate(args.frames):
         d = mujoco.MjData(m)
         d.qpos[:] = qpos[w].cpu().numpy()
         d.qvel[:] = env.qvel[w].cpu().numpy()
         mujoco.mj_forward(m, d)
-        ref = harness_obs(m, d, meta, motion, t, acts[w].cpu().numpy(),
+        embedded = sess.run(None, {"obs": np.zeros((1, env.num_obs), np.float32),
+                                   "time_step": np.array([[t]], np.float32)})[quat_out][0]
+        ref = harness_obs(m, d, meta, embedded[anchor_slot], motion, t, acts[w].cpu().numpy(),
                           env.anchor_bid, qadr, dadr)
 
         print(f"frame {t}:")

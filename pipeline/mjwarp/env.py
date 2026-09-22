@@ -106,16 +106,22 @@ class MotionTrackingEnv:
         self.motion_len = int(self.ref_q.shape[0])
         self.anchor_idx = cfg.anchor_index
 
-        # The npz's 14 tracked bodies, in its own order, mapped onto this model's body ids.
+        # Two different orderings meet here. body_ids indexes this MuJoCo model; npz_rows indexes
+        # the motion file, which is written in Isaac Lab's order. Config derives npz_rows by
+        # matching the policy's embedded poses against the file rather than assuming they line up.
         body_ids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n) for n in meta["body_names"]]
         if min(body_ids) < 0:
             absent = [n for n, b in zip(meta["body_names"], body_ids) if b < 0]
             raise SystemExit(f"tracked bodies not in the model: {absent}")
-        if len(body_ids) != self.ref_body_pos.shape[1]:
-            raise SystemExit(f"{len(body_ids)} tracked bodies, motion has "
-                             f"{self.ref_body_pos.shape[1]}")
+        if len(body_ids) != len(cfg.npz_body_indices):
+            raise SystemExit(f"{len(body_ids)} tracked bodies, {len(cfg.npz_body_indices)} npz rows")
         self.body_ids = torch.tensor(body_ids, device=self.device)
+        self.npz_rows = torch.tensor(list(cfg.npz_body_indices), device=self.device)
         self.n_bodies = len(body_ids)
+        # Keep only the tracked rows, so every later index means the same thing in both arrays.
+        self.ref_body_pos = self.ref_body_pos[:, self.npz_rows]
+        self.ref_body_quat = self.ref_body_quat[:, self.npz_rows]
+        self.anchor_slot = meta["body_names"].index(cfg.anchor_body)
 
         self.jnt_lo = t([m.jnt_range[j][0] for j in jid])
         self.jnt_hi = t([m.jnt_range[j][1] for j in jid])
@@ -199,7 +205,7 @@ class MotionTrackingEnv:
 
         # The reference anchor's orientation in the robot's anchor frame - torso_link, not pelvis.
         rel = quat_mul(quat_conj(self.xquat[:, self.anchor_bid]),
-                       self.ref_body_quat[t, self.anchor_idx])
+                       self.ref_body_quat[t, self.anchor_slot])
         anchor_ori_b = sixd_from_quat(rel)
 
         # MuJoCo already reports a free joint's angular velocity in the body frame, which is what
@@ -240,8 +246,8 @@ class MotionTrackingEnv:
 
         rob_anchor_p = self.xpos[:, self.anchor_bid]
         rob_anchor_q = self.xquat[:, self.anchor_bid]
-        ref_anchor_p = self.ref_body_pos[t, self.anchor_idx]
-        ref_anchor_q = self.ref_body_quat[t, self.anchor_idx]
+        ref_anchor_p = self.ref_body_pos[t, self.anchor_slot]
+        ref_anchor_q = self.ref_body_quat[t, self.anchor_slot]
 
         anchor_pos_err = (rob_anchor_p - ref_anchor_p).square().sum(dim=-1)
         anchor_ori_err = 1.0 - (rob_anchor_q * ref_anchor_q).sum(-1).abs().clamp(max=1.0)
