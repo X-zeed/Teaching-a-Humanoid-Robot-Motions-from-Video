@@ -81,11 +81,21 @@ def main() -> None:
     runner = OnPolicyRunner(env, TRAIN_CFG, log_dir=str(log_dir), device=str(env.device))
 
     if args.resume_from:
-        # Only the actor carries over. Isaac's critic reads 286 numbers - the privileged state a
-        # simulator can see and a robot cannot - while the actor reads the same 154 we do, which is
-        # exactly why the actor is the transferable half. The critic relearns in a few hundred
-        # iterations, and the optimiser state belongs to a run with a different environment count.
+        # A checkpoint from one of our own runs restores whole - critic and optimiser included -
+        # which matters because this machine cuts out under load and every resume that drops the
+        # critic costs far more than the hundred iterations since the last save: after one, the mean
+        # episode length fell from 462 back to 31 while the value function relearned.
         ckpt = torch.load(args.resume_from, map_location=env.device, weights_only=False)
+        critic_in = ckpt["model_state_dict"].get("critic.0.weight")
+        if critic_in is not None and critic_in.shape[1] == env.num_obs:
+            runner.load(args.resume_from)
+            print(f"resumed the full run from {args.resume_from} at iteration {ckpt.get('iter')}")
+            args.resume_from = ""
+
+    if args.resume_from:
+        # Isaac's critic reads 286 numbers - the privileged state a simulator can see and a robot
+        # cannot - while its actor reads the same 154 we do. That makes the actor the transferable
+        # half and the critic not.
         actor_only = {k: v for k, v in ckpt["model_state_dict"].items()
                       if k.startswith("actor.") or k == "std"}
         # rsl_rl's ActorCritic.load_state_dict returns a bool, not torch's (missing, unexpected),

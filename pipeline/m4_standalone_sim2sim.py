@@ -74,6 +74,12 @@ def main() -> None:
     ap.add_argument("--freeze-frame", type=int, default=None,
                     help="Hold the reference at this frame for the whole run: the robot is asked to "
                          "stand still in a pose it already knows, which tests balance alone.")
+    ap.add_argument("--action-delay", type=int, default=0,
+                    help="Apply each action this many control steps late, as the robot's bus does.")
+    ap.add_argument("--obs-noise", type=float, default=0.0,
+                    help="Scale of sensor noise: 1.0 is the training level (IMU 0.2 rad/s, joints "
+                         "0.01 rad and 0.5 rad/s) plus a fixed per-run calibration offset.")
+    ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--solver-iterations", type=int, default=None,
                     help="Override the constraint solver's iteration count, to check that a setting "
                          "fast enough for MJX still produces the same physics.")
@@ -187,6 +193,10 @@ def main() -> None:
 
     prev_action = np.zeros(29)
     tilts, heights = [], []
+    rng = np.random.default_rng(args.seed)
+    # A miscalibrated zero is a constant lie for the whole run, not noise that averages out.
+    zero_offset = rng.uniform(-0.02, 0.02, 29) * args.obs_noise
+    delay_q = [np.zeros(29) for _ in range(args.action_delay + 1)]
     trace_rows = []
     wall_start = time.time()
 
@@ -218,19 +228,30 @@ def main() -> None:
         # Isaac Lab's base_ang_vel is - rotating it again would double-apply the transform.
         base_ang_vel = d.qvel[3:6].copy()
 
+        if args.obs_noise > 0:
+            n = args.obs_noise
+            ang_obs = base_ang_vel + rng.uniform(-0.2, 0.2, 3) * n
+            q_obs = q + zero_offset + rng.uniform(-0.01, 0.01, 29) * n
+            dq_obs = dq + rng.uniform(-0.5, 0.5, 29) * n
+        else:
+            ang_obs, q_obs, dq_obs = base_ang_vel, q, dq
+
         obs = np.concatenate([
             ref_q[t], ref_dq[t] * args.time_scale,   # command (58)
             anchor_ori_b,                 # 6
-            base_ang_vel,                 # 3
-            q - default_q,                # joint_pos, relative (29)
-            dq,                           # joint_vel (29)
+            ang_obs,                      # 3
+            q_obs - default_q,            # joint_pos, relative (29)
+            dq_obs,                       # joint_vel (29)
             prev_action,                  # actions (29)
         ]).astype(np.float32)[None, :]
 
         action = sess.run(None, {"obs": obs, "time_step": np.array([[t]], dtype=np.float32)})[0][0]
         prev_action = action
 
-        target = default_q + action_scale * action
+        # What the policy observes is its own last action; what the motors get is an older one.
+        delay_q.insert(0, action)
+        delay_q.pop()
+        target = default_q + action_scale * delay_q[args.action_delay]
         peak_use = np.zeros(29)
         for _ in range(sub_steps):
             raw = stiffness * (target - d.qpos[qadr]) - damping * d.qvel[dadr]
