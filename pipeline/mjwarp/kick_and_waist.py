@@ -6,11 +6,17 @@ waist pitch against the reference, second by second through the kick.
 
     python kick_and_waist.py ../../experiments/final/DEPLOY/policy.onnx
 """
+import pathlib
 import numpy as np, mujoco, onnxruntime as ort
 
 import sys
+# Paths resolve against the repository, not the working directory: this script moved into
+# pipeline/mjwarp and its hardcoded relative paths stopped resolving from anywhere.
+REPO = pathlib.Path(__file__).resolve().parents[2]
 POL = sys.argv[1]
-npz = np.load("data/npz/MOVE2g/MOVE2g.npz")
+MOTION = sys.argv[2] if len(sys.argv) > 2 else str(REPO / "data/npz/MOVE2g/MOVE2g.npz")
+MODEL = sys.argv[3] if len(sys.argv) > 3 else str(REPO / "experiments/simcheck/mjcf/g1.xml")
+npz = np.load(MOTION)
 s = ort.InferenceSession(POL)
 md = s.get_modelmeta().custom_metadata_map
 out_names = [o.name for o in s.get_outputs()]
@@ -20,7 +26,7 @@ bnames = [x.strip() for x in md["body_names"].strip("[]").split(",")]
 anchor_slot = bnames.index(md["anchor_body_name"].strip())
 default_q, stiff, damp, ascale = arr("default_joint_pos"), arr("joint_stiffness"), arr("joint_damping"), arr("action_scale")
 
-m = mujoco.MjModel.from_xml_path("experiments/simcheck/mjcf/g1.xml")
+m = mujoco.MjModel.from_xml_path(MODEL)
 m.opt.iterations, m.opt.ls_iterations = 10, 8
 d = mujoco.MjData(m)
 jid = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in names]
