@@ -65,7 +65,7 @@ flowchart TB
         F -->|ONNX, sim2sim| G["MuJoCo CPU<br/>+ ROS 2 Jazzy"]
         G -.->|M5 pending| H["Real G1"]
     end
-    D --> E
+    motion --> policy
 ```
 
 | Stage | Tool | Output |
