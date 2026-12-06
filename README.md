@@ -52,14 +52,20 @@ Alternative policies are kept on purpose, because each one is better than `DEPLO
 ## Pipeline
 
 ```mermaid
-flowchart LR
-    A["Webcam video"] -->|GVHMR| B["SMPL-X pose<br/>world frame, 30 fps"]
-    B -->|GMR| C["G1 joint angles<br/>29 DOF, CSV"]
-    C -->|foot grounding| D["Reference motion<br/>npz, 50 fps"]
-    D -->|PPO in Isaac Lab| E["Policy"]
-    E -->|PPO in MuJoCo Warp| F["Robust policy<br/>ONNX"]
-    F -->|sim2sim| G["MuJoCo CPU<br/>+ ROS 2 Jazzy"]
-    G -.->|M5 pending| H["Real G1"]
+flowchart TB
+    subgraph motion["From video to a reference motion"]
+        direction LR
+        A["Webcam video"] -->|GVHMR| B["SMPL-X pose<br/>world frame, 30 fps"]
+        B -->|GMR| C["G1 joint angles<br/>29 DOF, CSV"]
+        C -->|foot grounding| D["Reference motion<br/>npz, 50 fps"]
+    end
+    subgraph policy["From a reference motion to a robot"]
+        direction LR
+        E["Policy<br/>PPO in Isaac Lab"] -->|warm start| F["Robust policy<br/>PPO in MuJoCo Warp"]
+        F -->|ONNX, sim2sim| G["MuJoCo CPU<br/>+ ROS 2 Jazzy"]
+        G -.->|M5 pending| H["Real G1"]
+    end
+    D --> E
 ```
 
 | Stage | Tool | Output |
