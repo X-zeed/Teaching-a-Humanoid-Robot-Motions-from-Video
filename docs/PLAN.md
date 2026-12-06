@@ -261,9 +261,20 @@ class G1FlatWoStateEstimationEnvCfg(G1FlatEnvCfg):
    physics plugin fails to register against `mujoco_sim_ros2::MujocoPhysicsPlugin` - the sim then
    starts with no controllers. An apt preference pins these names to the buildfarm.
 
+**M4 is done (2026-09-25).** The fall in MuJoCo turned out to be a bug in our own sim2sim harness,
+and training moved to MuJoCo Warp along the way - see
+[The real cause, and training in MuJoCo Warp](#the-real-cause-and-training-in-mujoco-warp-2026-09-19-to-09-25)
+below. The deployable policy is MW4 iteration 7,500.
+
 ### M5 - Real robot  *(deferred - needs the robot on site)*
 Deploy via `HybridRobotics/motion_tracking_controller` onto the real G1. Safety first: hoist/gantry,
 start from a slow/scaled motion.
+
+Fallback prepared (2026-09-20): `pipeline/m5_npz_to_action.py` writes the motion as an (N, 17)
+waist-and-arms action file at ~500 Hz for the motion player already on the robot
+(`flyos_motion.service`). The twelve leg joints are never written, so Unitree's own balance
+controller keeps the robot standing. It reproduces the upper body only, smoothed to the robot's own
+1.52 deg/frame ceiling.
 
 ## Decision log
 | Date | Decision | Why |
@@ -278,13 +289,21 @@ start from a slow/scaled motion.
 | 2026-09-13 | CPU-only torch in the `gmr` conda env | Default wheel drags ~4 GB of CUDA deps; at the measured 180 kB/s that is 6+ h. GMR is CPU-only work (SMPL-X forward + MuJoCo/mink IK); the GPU is used in M3, in a separate env on Windows. |
 
 ## Patch log (our changes to third_party forks)
-All on branch `isaaclab-2.2.1-windows` of `X-zeed/whole_body_tracking`.
+All on branch `isaaclab-2.2.1-windows` of `X-zeed/whole_body_tracking` and
+`X-zeed/motion_tracking_controller`.
 
 | Repo | File | What | Why |
 |---|---|---|---|
 | whole_body_tracking | `scripts/csv_to_npz.py` | Added `--output_file` (default: system temp dir) and `--no_wandb`; return once written instead of looping forever | Output path was hard-coded to `/tmp/motion.npz`, which does not exist on Windows, and the registry upload was unconditional, so no npz could be produced without W&B |
 | whole_body_tracking | `scripts/replay_npz.py` | `--registry_name` made optional, added `--motion_file` | Could not check an npz locally before a registry existed |
 | whole_body_tracking | `scripts/upload_npz.py` | Rewrote as a CLI (`--input_file`, `--output_name`); adds the file into the artifact as `motion.npz` | Path and collection name were hard-coded, and logging under the local basename produced an artifact the replay/train scripts cannot read |
+| whole_body_tracking | `utils/my_on_policy_runner.py` | Derive the ONNX filename with `os.path` instead of `split("/")` | POSIX-only path handling raised `IndexError` at the first checkpoint save on Windows |
+| whole_body_tracking | `config/g1/agents/rsl_rl_ppo_cfg.py` | `save_interval` 500 -> 100 | The machine hard-powers-off under load; a crash now costs minutes, not ~390 iterations |
+| whole_body_tracking | `scripts/rsl_rl/play.py` | Honour `--motion_file` when loading a local checkpoint | It was only read in the `--wandb_path` branch, so local playback failed config validation |
+| whole_body_tracking | `mdp/commands.py`, `scripts/rsl_rl/play.py` | `MotionCommandCfg.fixed_start_step`, exposed as `--start_frame` | Random start phase made evaluation playback start mid-motion and repeat the kick |
+| whole_body_tracking | `robots/g1.py`, `tracking_env_cfg.py` | Ankle trained against 40 Nm; wider friction; randomized actuator gains and link masses | Leave motor headroom and stop the policy assuming one contact model |
+| whole_body_tracking | `tracking_env_cfg.py` | Pushes doubled and landed every 0.6-2.0 s; wider reset pose | Make recovery a skill the tracking reward cannot paper over |
+| motion_tracking_controller | `launch/mujoco.launch.py` | `start_standby:=true` starts in standby, then hands over to the policy | Matches the hardware bring-up (`L1+A`, then `R1+A`); starting the policy at t=0 folded the robot |
 
 GMR needed **no patches** - the stock `smplx_to_g1.json` IK config works as-is.
 
@@ -371,6 +390,9 @@ To survive a reboot as well, register the watchdog as a scheduled task at logon.
 
 ## Why the policy falls in MuJoCo (investigated 2026-09-16 to 09-18)
 
+> **Superseded.** The conclusion at the end of this section is wrong: the Isaac policies were being
+> fed a wrong observation by our own sim2sim harness. See the next section.
+
 The policy tracks MOVE2 well in Isaac Sim and falls in MuJoCo between 2.4 s and 3.0 s, every time.
 Five hypotheses, each with the measurement that settled it, in the order they were tested.
 
@@ -399,8 +421,98 @@ A second difference of a 50 Hz capture turns one jittery frame into an accelerat
 g: the same instant that read as needing friction 4.04 asks for 0.24 once smoothed over 100 ms.
 Anything computed from a reference's acceleration needs smoothing before it means anything.
 
+## The real cause, and training in MuJoCo Warp (2026-09-19 to 09-25)
+
+### Train in the engine we test in (09-19 to 09-21)
+With every measurable hypothesis ruled out, the explanation left was that Isaac and MuJoCo resolve a
+loaded foot differently and the policy had only ever seen one of them. `--freeze-frame` and
+`--time-scale` narrowed it: all four policies hold the frame-0 pose in MuJoCo for 10 s, none can hold
+the 2.2 s pose, and quarter speed does not help. So the decision was to train in the engine the
+sim2sim check runs.
+
+| Simulator (G1) | Environments | Control steps / s |
+|---|---|---|
+| Isaac Lab | 1,024 | 5,851 |
+| MJX (solver 10 iterations / 8 line searches) | 8,192 | 2,589 |
+| **MuJoCo Warp** | 16,384 | **47,943** |
+
+MuJoCo Warp is about 8x faster than Isaac here, and driven from one start with one PD law it agrees
+with CPU MuJoCo to 0.07 deg of pelvis tilt and 1.8 mm of pelvis position over 4 s
+(`pipeline/mjwarp/check_fidelity.py`). The first Warp numbers looked like 5,000 steps/s because an
+overflow warning was printing from the GPU every step; `njmax 256` and `warn_overflow 0` fix both.
+
+`pipeline/mjwarp/env.py` produces the same 154-number actor observation as Isaac, so an Isaac actor
+warm-starts unchanged (`check_obs.py` compares the two block by block). Only the actor transfers:
+Isaac's critic reads 286 privileged numbers. PPO settings are Isaac's, unchanged, so a different
+result means different physics, not a different recipe.
+
+- **MW1** tracks MOVE2 through all 11 s in MuJoCo - the first policy to do so - but falls as soon as a
+  command arrives two control steps late, which is what the G1's bus does.
+- **MW2** adds what really is a parameter: command delay of 1-2 control steps, IMU and encoder noise,
+  a per-episode calibration offset, gear friction, per-world mass, contact friction and PD gains, and
+  a shove every 0.6-2.0 s. Every checkpoint from 2,100 on survives all of it. Checkpoints are compared
+  over 8 seeds under delay and noise (`pick.py`), because a single run puts them inside one draw of
+  noise of each other.
+
+### The real cause: the harness read the wrong body (09-22)
+The npz stores 30 bodies in Isaac Lab's order; the policy metadata lists the 14 tracked bodies in a
+different order. The sim2sim harness took the anchor's index from the metadata and used it on the
+npz, so `torso_link` (metadata index 7) read npz row 7, which is a different link - `torso_link` is
+npz row 9. Six of the 154 observations had been wrong since the harness was written, and they are the
+six that tell the policy which way its torso should face.
+
+With the anchor read from the policy's own embedded motion - the copy the deployed controller reads -
+WSE 20k, A40 20k and PUSH 30k all track MOVE2 through all 11 s. **The Isaac policies never failed;
+the test told them the wrong thing.**
+
+`check_obs.py` had reported a match to 1e-7, which was true and useless: both sides used the same
+wrong index. Agreement between two pieces of code I wrote is not correctness - check against a source
+of truth from outside, here the motion embedded in the exported policy.
+
+The move to MuJoCo Warp still paid off: MW2's peak torso tilt is 15.1 deg against 41.8-47.4 deg for
+the Isaac policies, because it trained under delay and noise, and PUSH_30k falls as soon as a command
+is late.
+
+### Fidelity: the kick and the torso (09-22 to 09-25)
+MW2 kicked to only 45.6 deg of right-knee flexion where the reference asks 98.9, and held the waist
+22.9 deg back. The reward ported to MuJoCo Warp had five terms and none said where any body part
+should be. MW3 restores BeyondMimic's terms: anchor position and orientation, plus the tracked bodies'
+positions and orientations in the anchor frame.
+
+The same ordering fault appeared one layer further out: `export_onnx.py` embedded all 30 bodies while
+the metadata listed 14, so MW3 fell in every condition in the harness while its training log read
+471 / 500 steps. The exporter now embeds only the tracked bodies and prints which npz row the anchor
+came from. Three copies of that indexing existed (harness, environment, `track_error.py`); the body
+mapping is now derived by matching rows, and refuses to guess.
+
+MW3 at 4,500 reached 94.4 deg of knee with the waist 2.1 deg off, but drifted 53 cm. MW4 reweights
+the anchor-position term (1.5, width 0.2), because an environment that shoves the robot also teaches
+it that being displaced costs little.
+
+### Result
+**`DEPLOY` = MW4 iteration 7,500**, measured against the MOVE2 reference in CPU MuJoCo:
+
+| | value | reference |
+|---|---|---|
+| peak right-knee flexion | 101.2 deg | 98.9 deg |
+| waist pitch, mean error | +5.0 deg | - |
+| joint tracking, mean error | 9.4 deg | - |
+| drift in the plane, mean | 22.8 cm | - |
+| upright under delay and noise | 8 / 8 seeds | - |
+
+It survives all seven contact conditions in `pipeline/mjwarp/sweep.py`, including a command applied
+two control steps late. Alternatives kept, each better at exactly one thing:
+
+| policy | better at | cost |
+|---|---|---|
+| `MW3_4500` | steadiest under delay and noise, 34.0 deg mean tilt against 37.3 | drifts 53 cm |
+| `MW4_8700` | least drift, 19.4 cm | overshoots the kick to 108.3 deg |
+| `PUSH_30k` | closest to the reference: 5.8 deg joint error, 10.7 cm drift | falls as soon as a command is late - trained in Isaac, without latency |
+
 ## Risks / open questions
-- SMPL-X body model download requires a registered account (manual step for Bill).
+- SMPL-X body model download requires a registered account (manual step for Bill). *Resolved: GVHMR's
+  `SMPLX_NEUTRAL.npz` is reused - see the decision log.*
 - BeyondMimic on Isaac Lab 2.2.1 / Windows is unproven. Fallback: **mjlab** (BeyondMimic on MuJoCo-Warp).
+  *Resolved: it runs with the patches in the patch log.*
 - W&B registry is mandatory for the BeyondMimic scripts - not optional.
 - 16 GB VRAM may cap the env count in M3; tune `--num_envs` down if OOM.

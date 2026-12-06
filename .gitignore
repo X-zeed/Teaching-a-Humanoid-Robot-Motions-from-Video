@@ -26,3 +26,6 @@ desktop.ini
 wandb/
 
 .venv-mjwin/
+
+# MuJoCo crash/warning log written to the working directory
+MUJOCO_LOG.TXT

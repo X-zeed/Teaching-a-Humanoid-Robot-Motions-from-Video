@@ -179,8 +179,7 @@ wsl -d Ubuntu-24.04 -e bash -c 'pkill -f mujoco_sim; pkill -f "ros2 launch"'
 | Training stops with no error, log ends mid-line | the machine hard-powered off | the watchdog resumes on its own; if it was not running, restart it |
 | Machine sleeps during a run | nothing is holding a power request | `keep_awake.ps1` must be running - the watchdog starts it |
 | `IndexError` on a path, or `/tmp` not found | upstream assumes Linux | look for a patch on the fork's `isaaclab-2.2.1-windows` branch before writing a new one |
-| `FileNotFoundError: ...\logs
-sl_rl\g1_flat` | `play.py` and `train.py` resolve `logs/` against the **current directory**, so running them from anywhere else (e.g. `C:\Windows\System32`) looks in the wrong place | use the Desktop icons, or `cd /d C:\Bill\Project\g1-video2motion	hird_party\whole_body_tracking` first |
+| `FileNotFoundError: ...\logs\rsl_rl\g1_flat` | `play.py` and `train.py` resolve `logs/` against the **current directory**, so running them from anywhere else (e.g. `C:\Windows\System32`) looks in the wrong place | use the Desktop icons, or `cd /d C:\Bill\Project\g1-video2motion\third_party\whole_body_tracking` first |
 | Training resumes but reward reads ~0 | the stats buffer restarts empty | wait a few iterations; the weights are intact |
 | A Linux GUI window never appears, but penguin icons sit on the taskbar and will not open | WSLg is wedged - the window exists, the compositor cannot show it | `wsl --shutdown`, wait ~10 s, then re-run. Training is unaffected: it runs on Windows, not in WSL |
 | `OSError: [WinError 4551] An Application Control policy has blocked this file` | Windows Application Control refuses to load `mujoco.dll` under `C:\isaacsim` | run MuJoCo from WSL instead (above). Changing that policy is a machine security setting, not a project fix |
